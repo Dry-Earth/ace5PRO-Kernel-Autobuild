@@ -90,8 +90,8 @@ Ace 5 Pro（hummer，PKR110，SM8750）在 `OnePlusOSS` 组织里相关的公开
 
 **`android_kernel_common_oneplus_sm8750`（GKI common 层）**
 
-- 官方组合里的 common 层，但 msm-kernel 已自包含其内容，当前 ColorOS 15 简化构建未显式使用它。
-- 它有 `oneplus/sm8750_b_16.0.0_oneplus_ace5_pro` 分支，升 16 时与另外 3 个仓库配套使用。
+- 官方组合里的 common 层。早期 ColorOS 15 同步（如 408 `6bae970`）的 msm-kernel 自包含、可单独编；但较新的 861 同步（`45fb33e6`）的 `fs/verity/verify.c` 已用上 common 层的多缓冲区哈希（`crypto_shash_finup_mb` / `mb_max_msgs`），单独编 msm-kernel 会编译失败——从 861 起 common 层已变成必需。
+- 它有 `oneplus/sm8750_v_15.0.0_oneplus_ace5_pro`（15）与 `oneplus/sm8750_b_16.0.0_oneplus_ace5_pro`（16）分支。
 
 ### ColorOS 16 就绪
 
@@ -229,6 +229,7 @@ CONFIG_UNUSED_KSYMS_WHITELIST="abi_symbollist.raw"
 - 只编译 `Image`，不编译 vendor 模块；刷入后 vendor_dlkm 仍是原厂
 - 不做 SuperKey 预置，APatch 走管理器签名验证模式
 - APatch 变体不启用 SUSFS；SUSFS 与 KPM 只在 SukiSU 变体（`build-sukisu-full.yml`）中启用
+- 861（`45fb33e6`）单独编 msm-kernel 会因缺 common 层的 fs-verity 多缓冲区哈希 API 失败，需先叠加 `android_kernel_common_oneplus_sm8750`（`oneplus/sm8750_v_15.0.0_oneplus_ace5_pro`）
 
 ## 参考与上游
 
