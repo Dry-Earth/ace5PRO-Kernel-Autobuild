@@ -10,18 +10,12 @@ name: Build matrix (SukiSU + SUSFS full · 403/408/505/861)
 
 on:
   workflow_dispatch:
-    inputs:
-      versions:
-        description: "要构建的版本（逗号分隔：403,408,505,861）"
-        required: false
-        default: "403,408,505,861"
 
 permissions:
   contents: write
 
 jobs:
   build:
-    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
@@ -38,14 +32,10 @@ jobs:
           - version: "861"
             boot_url: "https://github.com/Dry-Earth/ace5PRO-Kernel-Autobuild/releases/download/boot-source/colorOS861boot.img"
             source_ref: "45fb33e6c048097dcbe9c308b7ae825b467381c9"
-
-    steps:
-      - name: Build ${{ matrix.version }}
-        if: contains(inputs.versions, matrix.version)
-        uses: ./.github/workflows/build-sukisu-full.yml
-        secrets: inherit
-        with:
-          boot_url: ${{ matrix.boot_url }}
-          source_ref: ${{ matrix.source_ref }}
-          profile: hummer-coloros15
-          variant: sukisu-susfs-full-${{ matrix.version }}
+    uses: ./.github/workflows/build-sukisu-full.yml
+    secrets: inherit
+    with:
+      boot_url: ${{ matrix.boot_url }}
+      source_ref: ${{ matrix.source_ref }}
+      profile: hummer-coloros15
+      variant: sukisu-susfs-full-${{ matrix.version }}
