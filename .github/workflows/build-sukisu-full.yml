@@ -79,6 +79,10 @@ on:
         description: "Baseband-guard LSM（防基带/引导链写入，默认关）"
         type: boolean
         default: false
+      enable_cve_fix:
+        description: "CVE-2026-43499 rtmutex 用户命名空间提权修复"
+        type: boolean
+        default: true
       publish_release:
         description: "发布 GitHub Release"
         type: boolean
@@ -148,6 +152,9 @@ on:
       enable_bbg:
         type: boolean
         default: false
+      enable_cve_fix:
+        type: boolean
+        default: true
       publish_release:
         type: boolean
         default: true
@@ -183,6 +190,7 @@ env:
   ENABLE_NFTABLES: ${{ inputs.enable_nftables }}
   ENABLE_NOMOUNT: ${{ inputs.enable_nomount }}
   ENABLE_BBG: ${{ inputs.enable_bbg }}
+  ENABLE_CVE_FIX: ${{ inputs.enable_cve_fix }}
   SUKISU_REPO: SukiSU-Nova/SukiSU-Nova
   SUKISU_API: https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova
   SUSFS_REPO: https://gitlab.com/simonpunk/susfs4ksu.git
@@ -194,6 +202,8 @@ env:
   CGROUP_KABI_COMMIT: dc0f76bedd790b7738e5695509297ee71ca4a2c2
   NTSYNC_REPO: Goldzxcbug/Droidspaces_Kernel_patch
   NTSYNC_COMMIT: dc0f76bedd790b7738e5695509297ee71ca4a2c2
+  CVE_FIX_REPO: Goldzxcbug/Droidspaces_Kernel_patch
+  CVE_FIX_COMMIT: dc0f76bedd790b7738e5695509297ee71ca4a2c2
   NOMOUNT_REPO: maxsteeel/nomount
   NOMOUNT_COMMIT: dcd77d03e9912f397a586d7da81694d1628f170e
   BBG_REPO: vc-teahouse/Baseband-guard
@@ -522,14 +532,23 @@ jobs:
           grep -q 'security/baseband-guard/Kconfig' ws/kernel_platform/kernel/security/Kconfig
           test -e ws/kernel_platform/kernel/security/baseband-guard/baseband_guard.c
 
-      - name: Report user-namespace fix status
+      - name: Apply CVE-2026-43499 rtmutex fix
+        id: feat_cve
+        if: ${{ inputs.enable_cve_fix }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euxo pipefail
-          if grep -q 'waiter_task' ws/kernel_platform/kernel/kernel/locking/rtmutex.c; then
-            echo "CVE-2026-43499 user-ns fix present"
-          else
-            echo "::warning::CVE-2026-43499 user-ns fix is not present in this source tree"
+          gh api "repos/${CVE_FIX_REPO}/contents/CVE-UserNS/cve-2026-43499-rtmutex-6.6.patch?ref=${CVE_FIX_COMMIT}" \
+            -H "Accept: application/vnd.github.raw" > /tmp/cve-rtmutex.patch
+          grep -q 'waiter_task' /tmp/cve-rtmutex.patch
+          if ! ( cd ws/kernel_platform/kernel && patch -p1 --forward --dry-run < /tmp/cve-rtmutex.patch ); then
+            echo "::warning::CVE-2026-43499 fix does not apply to this tree; skipped"
+            exit 1
           fi
+          ( cd ws/kernel_platform/kernel && patch -p1 --forward < /tmp/cve-rtmutex.patch )
+          grep -q 'waiter_task' ws/kernel_platform/kernel/kernel/locking/rtmutex.c
 
       # SUSFS 补丁只改 fs/ 与 security/ 的通用文件，不碰 SukiSU 驱动目录，
       # 所以放在 SukiSU 集成之前，保证失败回滚时树上还没有嵌套的 KernelSU/.git。
@@ -710,6 +729,7 @@ jobs:
           FEAT_NFTABLES: ${{ steps.feat_nftables.outcome }}
           FEAT_NOMOUNT: ${{ steps.feat_nomount.outcome }}
           FEAT_BBG: ${{ steps.feat_bbg.outcome }}
+          FEAT_CVE: ${{ steps.feat_cve.outcome }}
         run: |
           set -euxo pipefail
           export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
@@ -875,6 +895,7 @@ jobs:
           FEAT_NFTABLES: ${{ steps.feat_nftables.outcome }}
           FEAT_NOMOUNT: ${{ steps.feat_nomount.outcome }}
           FEAT_BBG: ${{ steps.feat_bbg.outcome }}
+          FEAT_CVE: ${{ steps.feat_cve.outcome }}
           SOURCE_REPO: ${{ steps.source.outputs.source_repo }}
           SOURCE_REF: ${{ steps.source.outputs.source_ref }}
           SOURCE_STRATEGY: ${{ steps.source.outputs.source_strategy }}
@@ -923,6 +944,7 @@ jobs:
             echo "nomount_commit: ${NOMOUNT_COMMIT}"
             echo "bbg_enabled: $([ "${ENABLE_BBG}" = "true" ] && [ "${FEAT_BBG}" = "success" ] && echo true || echo false)"
             echo "bbg_commit: ${BBG_COMMIT}"
+            echo "cve_2026_43499_fixed: $([ "${ENABLE_CVE_FIX}" = "true" ] && [ "${FEAT_CVE}" = "success" ] && echo true || echo false)"
             echo "clang: $(python3 -c 'import json;print(json.load(open("bootwork/boot-meta.json"))["clang"])')"
           } | tee build-info.txt
 

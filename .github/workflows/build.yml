@@ -66,6 +66,10 @@ on:
         description: "NoMount 内核支持"
         type: boolean
         default: true
+      enable_cve_fix:
+        description: "CVE-2026-43499 rtmutex 用户命名空间提权修复"
+        type: boolean
+        default: true
       pre_patch_apatch:
         description: "用 KernelPatch 预修补 boot.img（管理器签名模式）"
         type: boolean
@@ -97,6 +101,7 @@ env:
   ENABLE_BBR_DEFAULT: ${{ inputs.enable_bbr_default }}
   ENABLE_NFTABLES: ${{ inputs.enable_nftables }}
   ENABLE_NOMOUNT: ${{ inputs.enable_nomount }}
+  ENABLE_CVE_FIX: ${{ inputs.enable_cve_fix }}
   PRE_PATCH_APATCH: ${{ inputs.pre_patch_apatch }}
   APATCH_REPO: bmax121/APatch
   KERNELPATCH_REPO: bmax121/KernelPatch
@@ -107,6 +112,8 @@ env:
   CGROUP_KABI_COMMIT: dc0f76bedd790b7738e5695509297ee71ca4a2c2
   NTSYNC_REPO: Goldzxcbug/Droidspaces_Kernel_patch
   NTSYNC_COMMIT: dc0f76bedd790b7738e5695509297ee71ca4a2c2
+  CVE_FIX_REPO: Goldzxcbug/Droidspaces_Kernel_patch
+  CVE_FIX_COMMIT: dc0f76bedd790b7738e5695509297ee71ca4a2c2
   NOMOUNT_REPO: maxsteeel/nomount
   NOMOUNT_COMMIT: dcd77d03e9912f397a586d7da81694d1628f170e
 
@@ -384,14 +391,23 @@ jobs:
           grep -q 'fs/nomount/Kconfig' ws/kernel_platform/kernel/fs/Kconfig
           grep -q 'CONFIG_NOMOUNT' ws/kernel_platform/kernel/fs/Makefile
 
-      - name: Report user-namespace fix status
+      - name: Apply CVE-2026-43499 rtmutex fix
+        id: feat_cve
+        if: ${{ inputs.enable_cve_fix }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euxo pipefail
-          if grep -q 'waiter_task' ws/kernel_platform/kernel/kernel/locking/rtmutex.c; then
-            echo "CVE-2026-43499 user-ns fix present"
-          else
-            echo "::warning::CVE-2026-43499 user-ns fix is not present in this source tree"
+          gh api "repos/${CVE_FIX_REPO}/contents/CVE-UserNS/cve-2026-43499-rtmutex-6.6.patch?ref=${CVE_FIX_COMMIT}" \
+            -H "Accept: application/vnd.github.raw" > /tmp/cve-rtmutex.patch
+          grep -q 'waiter_task' /tmp/cve-rtmutex.patch
+          if ! ( cd ws/kernel_platform/kernel && patch -p1 --forward --dry-run < /tmp/cve-rtmutex.patch ); then
+            echo "::warning::CVE-2026-43499 fix does not apply to this tree; skipped"
+            exit 1
           fi
+          ( cd ws/kernel_platform/kernel && patch -p1 --forward < /tmp/cve-rtmutex.patch )
+          grep -q 'waiter_task' ws/kernel_platform/kernel/kernel/locking/rtmutex.c
 
       - name: Resolve official APatch manager and matching KernelPatch
         id: apatch
@@ -507,6 +523,7 @@ jobs:
           FEAT_NTSYNC: ${{ steps.feat_ntsync.outcome }}
           FEAT_NFTABLES: ${{ steps.feat_nftables.outcome }}
           FEAT_NOMOUNT: ${{ steps.feat_nomount.outcome }}
+          FEAT_CVE: ${{ steps.feat_cve.outcome }}
         run: |
           set -euxo pipefail
           export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
@@ -705,6 +722,7 @@ jobs:
           FEAT_NTSYNC: ${{ steps.feat_ntsync.outcome }}
           FEAT_NFTABLES: ${{ steps.feat_nftables.outcome }}
           FEAT_NOMOUNT: ${{ steps.feat_nomount.outcome }}
+          FEAT_CVE: ${{ steps.feat_cve.outcome }}
           SOURCE_REPO: ${{ steps.source.outputs.source_repo }}
           SOURCE_REF: ${{ steps.source.outputs.source_ref }}
           SOURCE_STRATEGY: ${{ steps.source.outputs.source_strategy }}
@@ -753,6 +771,7 @@ jobs:
             echo "nomount_enabled: $([ "${ENABLE_NOMOUNT}" = "true" ] && [ "${FEAT_NOMOUNT}" = "success" ] && echo true || echo false)"
             echo "nomount_mode: built-in"
             echo "nomount_commit: ${NOMOUNT_COMMIT}"
+            echo "cve_2026_43499_fixed: $([ "${ENABLE_CVE_FIX}" = "true" ] && [ "${FEAT_CVE}" = "success" ] && echo true || echo false)"
             echo "clang: $(python3 -c 'import json;print(json.load(open("bootwork/boot-meta.json"))["clang"])')"
             echo "kptools_sha256: ${KPTOOLS_SHA}"
             echo "kpimg_sha256: ${KPIMG_SHA}"
