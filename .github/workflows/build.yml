@@ -188,23 +188,60 @@ jobs:
         run: |
           set -euxo pipefail
           mkdir -p ws
-          git init -q ws/kernel
-          git -C ws/kernel remote add origin "https://github.com/${SOURCE_REPO}.git"
-          if ! git -C ws/kernel fetch -q --depth 1 --no-tags origin "${SOURCE_REF}"; then
+          git init -q ws/kernel_platform/kernel
+          git -C ws/kernel_platform/kernel remote add origin "https://github.com/${SOURCE_REPO}.git"
+          if ! git -C ws/kernel_platform/kernel fetch -q --depth 1 --no-tags origin "${SOURCE_REF}"; then
             echo "==> direct commit fetch failed, fetching branch history"
-            git -C ws/kernel fetch -q --no-tags --depth 300 origin "${SOURCE_REF}" \
-              || git -C ws/kernel fetch -q --no-tags --depth 300 origin HEAD
+            git -C ws/kernel_platform/kernel fetch -q --no-tags --depth 300 origin "${SOURCE_REF}" \
+              || git -C ws/kernel_platform/kernel fetch -q --no-tags --depth 300 origin HEAD
           fi
-          git -C ws/kernel checkout -q "${SOURCE_REF}"
-          test "$(git -C ws/kernel rev-parse HEAD)" = "${SOURCE_REF}"
+          git -C ws/kernel_platform/kernel checkout -q "${SOURCE_REF}"
+          test "$(git -C ws/kernel_platform/kernel rev-parse HEAD)" = "${SOURCE_REF}"
           echo "checked out ${SOURCE_REPO} @ ${SOURCE_REF}"
+
+      - name: Overlay vendor kernel sources
+        run: |
+          set -euxo pipefail
+          mod_repo="$(jq -r '.modules.repo // empty' "profiles/${PROFILE}.json")"
+          mod_ref="$(jq -r '.modules.ref // empty' "profiles/${PROFILE}.json")"
+          test -n "${mod_repo}" && test -n "${mod_ref}" \
+            || { echo "::error::profile has no modules.repo/modules.ref"; exit 1; }
+
+          # The public kernel tree stores vendor/oplus and the devicetree as
+          # relative symlinks into the vendor tree.  Recreate the Android
+          # build layout so those links resolve:
+          #   ws/vendor/...                                  -> vendor repos
+          #   ws/kernel_platform/kernel/...                  -> kernel tree
+          #   ws/kernel_platform/qcom/opensource/devicetree  -> dts
+          rm -rf ws/modules
+          git init -q ws/modules
+          git -C ws/modules remote add origin "https://github.com/${mod_repo}.git"
+          git -C ws/modules sparse-checkout init --cone
+          git -C ws/modules sparse-checkout set \
+            vendor/oplus \
+            vendor/qcom/opensource/display-drivers \
+            kernel_platform/qcom/opensource/devicetree
+          git -C ws/modules fetch -q --depth 1 --filter=blob:none --no-tags origin "${mod_ref}"
+          git -C ws/modules checkout -q FETCH_HEAD
+
+          mkdir -p ws/vendor ws/kernel_platform/qcom/opensource
+          cp -a ws/modules/vendor/. ws/vendor/
+          rm -rf ws/kernel_platform/qcom/opensource/devicetree
+          cp -a ws/modules/kernel_platform/qcom/opensource/devicetree \
+            ws/kernel_platform/qcom/opensource/devicetree
+
+          test -f ws/vendor/oplus/kernel/cpu/Kconfig
+          test -f ws/vendor/qcom/opensource/display-drivers/oplus/common/trackpoint/oplus_trackpoint_report.h
+          test -d ws/kernel_platform/qcom/opensource/devicetree/qcom
+          test -f ws/kernel_platform/kernel/kernel/oplus_cpu/Kconfig
+          echo "vendor overlay ready"
 
       - name: Verify source version matches boot.img
         run: |
           set -euxo pipefail
-          cd ws/kernel
+          cd ws/kernel_platform/kernel
           source_version="$(awk '/^VERSION =/{v=$3} /^PATCHLEVEL =/{p=$3} /^SUBLEVEL =/{s=$3} END{print v"."p"."s}' Makefile)"
-          boot_version="$(python3 -c 'import json;print(json.load(open("../../bootwork/boot-meta.json"))["base_version"])')"
+          boot_version="$(python3 -c 'import json;print(json.load(open("../../../bootwork/boot-meta.json"))["base_version"])')"
           echo "source=${source_version} boot=${boot_version}"
           test "${source_version}" = "${boot_version}"
           test -f include/linux/sched.h
@@ -220,8 +257,8 @@ jobs:
           set -euxo pipefail
           gh api "repos/ravindu644/Droidspaces-OSS/contents/Documentation/resources/kernel-patches/GKI/below-kernel-6.12/001.GKI-below-6.12-fix_sysvipc_kabi_6_7_8.patch?ref=${DROIDSPACES_COMMIT}" \
             -H "Accept: application/vnd.github.raw" > /tmp/droidspaces.patch
-          bash scripts/try_patch.sh ws/kernel /tmp/droidspaces.patch droidspaces
-          grep -q 'ANDROID_KABI_USE(6, struct sysv_sem sysvsem)' ws/kernel/include/linux/sched.h
+          bash scripts/try_patch.sh ws/kernel_platform/kernel /tmp/droidspaces.patch droidspaces
+          grep -q 'ANDROID_KABI_USE(6, struct sysv_sem sysvsem)' ws/kernel_platform/kernel/include/linux/sched.h
 
       - name: Apply cgroup limits kABI patch (experimental)
         id: feat_cgroup
@@ -235,17 +272,17 @@ jobs:
             -H "Accept: application/vnd.github.raw" > /tmp/cgroup-kabi.patch
           if grep -q 'CGROUP_SUBSYS_COUNT_ACTIVE' /tmp/cgroup-kabi.patch; then
             set +e
-            python3 scripts/apply_cgroup_kabi_patch.py ws/kernel /tmp/cgroup-kabi.patch
+            python3 scripts/apply_cgroup_kabi_patch.py ws/kernel_platform/kernel /tmp/cgroup-kabi.patch
             rc=$?
             if [ "${rc}" -ne 0 ]; then
               echo "::warning::cgroup limits patch does not apply to this tree; feature disabled"
-              git -C ws/kernel checkout -- . || true
-              git -C ws/kernel clean -fd || true
+              git -C ws/kernel_platform/kernel checkout -- . || true
+              git -C ws/kernel_platform/kernel clean -fd || true
               exit 1
             fi
             set -e
-            grep -q 'pids_cgrp_id' ws/kernel/include/linux/cgroup-defs.h
-            grep -q 'cfs_rq_bandwidth' ws/kernel/kernel/sched/sched.h
+            grep -q 'pids_cgrp_id' ws/kernel_platform/kernel/include/linux/cgroup-defs.h
+            grep -q 'cfs_rq_bandwidth' ws/kernel_platform/kernel/kernel/sched/sched.h
           else
             echo "::warning::unexpected cgroup patch content; feature disabled"
             exit 1
@@ -268,27 +305,27 @@ jobs:
           grep -q 'NTSYNC_TYPE_SEM' /tmp/ntsync-base.patch
           printf '\n' >> /tmp/ntsync-base.patch
           printf '\n' >> /tmp/ntsync-compat.patch
-          if [ -e ws/kernel/drivers/misc/ntsync.c ]; then
+          if [ -e ws/kernel_platform/kernel/drivers/misc/ntsync.c ]; then
             echo "NTsync already present"
             exit 0
           fi
           set +e
-          ( cd ws/kernel && patch -p1 --forward --dry-run < /tmp/ntsync-base.patch >/dev/null 2>&1 ) &&
-          ( cd ws/kernel && patch -p1 --forward --dry-run < /tmp/ntsync-compat.patch >/dev/null 2>&1 )
+          ( cd ws/kernel_platform/kernel && patch -p1 --forward --dry-run < /tmp/ntsync-base.patch >/dev/null 2>&1 ) &&
+          ( cd ws/kernel_platform/kernel && patch -p1 --forward --dry-run < /tmp/ntsync-compat.patch >/dev/null 2>&1 )
           rc=$?
           if [ "${rc}" -ne 0 ]; then
             echo "::warning::NTsync patches do not apply cleanly; feature disabled"
-            git -C ws/kernel checkout -- . || true
-            git -C ws/kernel clean -fd || true
+            git -C ws/kernel_platform/kernel checkout -- . || true
+            git -C ws/kernel_platform/kernel clean -fd || true
             exit 1
           fi
-          ( cd ws/kernel && patch -p1 --forward < /tmp/ntsync-base.patch )
-          ( cd ws/kernel && patch -p1 --forward < /tmp/ntsync-compat.patch )
+          ( cd ws/kernel_platform/kernel && patch -p1 --forward < /tmp/ntsync-base.patch )
+          ( cd ws/kernel_platform/kernel && patch -p1 --forward < /tmp/ntsync-compat.patch )
           set -e
-          test -e ws/kernel/drivers/misc/ntsync.c
-          test -e ws/kernel/include/uapi/linux/ntsync.h
-          grep -q 'obj-$(CONFIG_NTSYNC)' ws/kernel/drivers/misc/Makefile
-          grep -q 'config NTSYNC' ws/kernel/drivers/misc/Kconfig
+          test -e ws/kernel_platform/kernel/drivers/misc/ntsync.c
+          test -e ws/kernel_platform/kernel/include/uapi/linux/ntsync.h
+          grep -q 'obj-$(CONFIG_NTSYNC)' ws/kernel_platform/kernel/drivers/misc/Makefile
+          grep -q 'config NTSYNC' ws/kernel_platform/kernel/drivers/misc/Kconfig
 
       - name: Apply nftables netns patch (keep struct net ABI)
         id: feat_nftables
@@ -297,25 +334,25 @@ jobs:
         run: |
           set -euxo pipefail
           set +e
-          python3 scripts/apply_nftables_netns_patch.py ws/kernel
+          python3 scripts/apply_nftables_netns_patch.py ws/kernel_platform/kernel
           rc=$?
           if [ "${rc}" -ne 0 ]; then
             echo "::warning::nftables patch does not apply to this tree; feature disabled"
-            git -C ws/kernel checkout -- . || true
-            git -C ws/kernel clean -fd || true
+            git -C ws/kernel_platform/kernel checkout -- . || true
+            git -C ws/kernel_platform/kernel clean -fd || true
             exit 1
           fi
           set -e
           if grep -rq 'net->nft' \
-            ws/kernel/include/net/netfilter/nf_tables.h \
-            ws/kernel/net/netfilter/nf_tables_api.c \
-            ws/kernel/net/netfilter/nf_tables_core.c; then
+            ws/kernel_platform/kernel/include/net/netfilter/nf_tables.h \
+            ws/kernel_platform/kernel/net/netfilter/nf_tables_api.c \
+            ws/kernel_platform/kernel/net/netfilter/nf_tables_core.c; then
             echo "::warning::net->nft references left after patch; feature disabled"
-            git -C ws/kernel checkout -- . || true
-            git -C ws/kernel clean -fd || true
+            git -C ws/kernel_platform/kernel checkout -- . || true
+            git -C ws/kernel_platform/kernel clean -fd || true
             exit 1
           fi
-          grep -q 'u8[[:space:]]*gencursor;' ws/kernel/include/net/netfilter/nf_tables.h
+          grep -q 'u8[[:space:]]*gencursor;' ws/kernel_platform/kernel/include/net/netfilter/nf_tables.h
 
       - name: Integrate NoMount kernel support
         id: feat_nomount
@@ -334,23 +371,23 @@ jobs:
           git -C ws/nomount checkout -q "${NOMOUNT_COMMIT}"
           test "$(git -C ws/nomount rev-parse HEAD)" = "${NOMOUNT_COMMIT}"
           set +e
-          python3 scripts/integrate_nomount.py ws/kernel ws/nomount/kernel/src
+          python3 scripts/integrate_nomount.py ws/kernel_platform/kernel ws/nomount/kernel/src
           rc=$?
           if [ "${rc}" -ne 0 ]; then
             echo "::warning::NoMount integration failed; feature disabled"
-            git -C ws/kernel checkout -- . || true
-            git -C ws/kernel clean -fd || true
+            git -C ws/kernel_platform/kernel checkout -- . || true
+            git -C ws/kernel_platform/kernel clean -fd || true
             exit 1
           fi
           set -e
-          test -e ws/kernel/fs/nomount/nomount.c
-          grep -q 'fs/nomount/Kconfig' ws/kernel/fs/Kconfig
-          grep -q 'CONFIG_NOMOUNT' ws/kernel/fs/Makefile
+          test -e ws/kernel_platform/kernel/fs/nomount/nomount.c
+          grep -q 'fs/nomount/Kconfig' ws/kernel_platform/kernel/fs/Kconfig
+          grep -q 'CONFIG_NOMOUNT' ws/kernel_platform/kernel/fs/Makefile
 
       - name: Report user-namespace fix status
         run: |
           set -euxo pipefail
-          if grep -q 'waiter_task' ws/kernel/kernel/locking/rtmutex.c; then
+          if grep -q 'waiter_task' ws/kernel_platform/kernel/kernel/locking/rtmutex.c; then
             echo "CVE-2026-43499 user-ns fix present"
           else
             echo "::warning::CVE-2026-43499 user-ns fix is not present in this source tree"
@@ -476,18 +513,22 @@ jobs:
           meta_localversion="$(python3 -c 'import json;print(json.load(open("bootwork/boot-meta.json"))["localversion"])')"
           meta_release="$(python3 -c 'import json;print(json.load(open("bootwork/boot-meta.json"))["release"])')"
           echo "KERNEL_RELEASE=${meta_release}" >> "${GITHUB_ENV}"
-          echo "LOCALVERSION=${meta_localversion}" >> "${GITHUB_ENV}"
+          # CONFIG_LOCALVERSION already carries the complete stock suffix.
+          # scripts/setlocalversion appends $LOCALVERSION when it is set, so
+          # export it as empty: an empty value suppresses the "+" dirty marker
+          # without duplicating the suffix.
+          echo "LOCALVERSION=" >> "${GITHUB_ENV}"
 
           # Drop the vendor .git before kbuild so setlocalversion cannot add
           # "-dirty" or a new hash to the release string.
-          rm -rf ws/kernel/.git
+          rm -rf ws/kernel_platform/kernel/.git
 
           args=(
             --stock bootwork/stock.config
             --fragment config/hummer_apatch.config
             --fragment config/hummer_coloros15_overrides.config
             --localversion="${meta_localversion}"
-            --out ws/kernel/.config
+            --out ws/kernel_platform/kernel/.config
           )
 
           add_fragment() {
@@ -525,14 +566,14 @@ jobs:
           fi
 
           python3 scripts/prepare_config.py "${args[@]}"
-          cd ws/kernel
+          cd ws/kernel_platform/kernel
           make ARCH=arm64 LLVM=1 olddefconfig
 
       - name: Verify config and release string
         run: |
           set -euxo pipefail
           export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
-          cd ws/kernel
+          cd ws/kernel_platform/kernel
           grep -q '^CONFIG_KALLSYMS=y' .config
           grep -q '^CONFIG_KALLSYMS_ALL=y' .config
           grep -q '^CONFIG_MODULES=y' .config
@@ -547,7 +588,7 @@ jobs:
         run: |
           set -euxo pipefail
           export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
-          cd ws/kernel
+          cd ws/kernel_platform/kernel
           make ARCH=arm64 LLVM=1 headers_install
           test -d usr/include
 
@@ -555,7 +596,7 @@ jobs:
         run: |
           set -euxo pipefail
           export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
-          cd ws/kernel
+          cd ws/kernel_platform/kernel
           make ARCH=arm64 LLVM=1 -j"$(nproc)" Image \
             KERNELRELEASE="${KERNEL_RELEASE}" \
             KBUILD_BUILD_USER=nobody \
@@ -581,7 +622,7 @@ jobs:
           echo "boot_img=boot-${build_date}-${VARIANT}.img" >> "${GITHUB_OUTPUT}"
           cd bootwork
           ./magiskboot unpack stock-boot.img
-          cp ../ws/kernel/arch/arm64/boot/Image kernel
+          cp ../ws/kernel_platform/kernel/arch/arm64/boot/Image kernel
           ./magiskboot repack stock-boot.img "../boot-${build_date}-${VARIANT}.img"
           cd ..
           test -s "boot-${build_date}-${VARIANT}.img"
@@ -611,7 +652,7 @@ jobs:
       - name: Verify APatch requirements in built Image
         run: |
           set -euxo pipefail
-          ./kptools-linux -f -i ws/kernel/arch/arm64/boot/Image > apatch-ikconfig.txt
+          ./kptools-linux -f -i ws/kernel_platform/kernel/arch/arm64/boot/Image > apatch-ikconfig.txt
           grep -q '^CONFIG_KALLSYMS=y' apatch-ikconfig.txt
           grep -q '^CONFIG_KALLSYMS_ALL=y' apatch-ikconfig.txt
           grep -q '^CONFIG_MODULES=y' apatch-ikconfig.txt
@@ -676,7 +717,7 @@ jobs:
           KPIMG_SHA: ${{ steps.apatch.outputs.kpimg_sha256 }}
         run: |
           set -euxo pipefail
-          cp ws/kernel/.config kernel.config
+          cp ws/kernel_platform/kernel/.config kernel.config
           cp bootwork/stock.config stock.config
           cp bootwork/boot-meta.json boot-meta.json
           echo "${KERNEL_RELEASE}" > kernelrelease.txt

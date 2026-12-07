@@ -28,6 +28,28 @@ make Image → magiskboot repack → KernelPatch 预修补
 GitHub Release
 ```
 
+## 源码布局：内核树 + vendor 叠加
+
+公开的 OnePlusOSS 内核树把 `vendor/oplus` 和各 vendor 驱动做成了相对符号链接（例如
+`kernel/oplus_cpu -> ../../../vendor/oplus/kernel/cpu`），但仓库里并不包含
+`vendor/` 目录。工作流会额外拉取配套仓库
+`OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8750`（同一个
+15.0.0 分支），并按 Android 的原始目录布局叠加：
+
+```text
+ws/
+├── kernel_platform/
+│   ├── kernel/                        内核源码（profile 的 pinned_ref）
+│   └── qcom/opensource/devicetree/    qcom 设备树
+├── vendor/
+│   ├── oplus/                         OPLUS 内核驱动（cpu/charger/ipc/...）
+│   └── qcom/opensource/display-drivers/
+└── modules/                           临时的 vendor 仓库 sparse checkout
+```
+
+这样 `drivers/android/oplus_binder`、`kernel/oplus_cpu` 等符号链接才能解析，
+`init/Kconfig` 里的 `source "kernel/oplus_cpu/Kconfig"` 也才能正常工作。
+
 ## 使用方法
 
 ### 方式一：给 boot.img 直链（最简单）
