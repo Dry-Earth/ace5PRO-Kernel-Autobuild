@@ -1,0 +1,51 @@
+name: Build matrix (SukiSU + SUSFS full · 403/408/505/861)
+
+# 矩阵化构建：一次触发并行产出多个 ColorOS 版本的内核。
+# 每个版本调用 reusable 的 build-sukisu-full.yml，各自用对应版本的
+# boot.img（boot-source Release 资产）+ 内核源码 commit。
+#
+# 源码匹配情况：
+#   408/861 —— 精确匹配（OnePlusOSS 有公开同步 commit）
+#   403/505 —— 无公开 commit，用 408 源码（6bae970）逼近；505 若缺符号可改 701（0a71368d）
+
+on:
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: "要构建的版本（逗号分隔：403,408,505,861）"
+        required: false
+        default: "403,408,505,861"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "403"
+            boot_url: "https://github.com/Dry-Earth/ace5PRO-Kernel-Autobuild/releases/download/boot-source/colorOS403boot.img"
+            source_ref: "6bae970075977590e85bc23e5f6e2eebf924700b"
+          - version: "408"
+            boot_url: "https://github.com/Dry-Earth/ace5PRO-Kernel-Autobuild/releases/download/boot-source/colorOS408boot.img"
+            source_ref: "6bae970075977590e85bc23e5f6e2eebf924700b"
+          - version: "505"
+            boot_url: "https://github.com/Dry-Earth/ace5PRO-Kernel-Autobuild/releases/download/boot-source/colorOS505boot.img"
+            source_ref: "6bae970075977590e85bc23e5f6e2eebf924700b"
+          - version: "861"
+            boot_url: "https://github.com/Dry-Earth/ace5PRO-Kernel-Autobuild/releases/download/boot-source/colorOS861boot.img"
+            source_ref: "45fb33e6c048097dcbe9c308b7ae825b467381c9"
+
+    steps:
+      - name: Build ${{ matrix.version }}
+        if: contains(inputs.versions, matrix.version)
+        uses: ./.github/workflows/build-sukisu-full.yml
+        secrets: inherit
+        with:
+          boot_url: ${{ matrix.boot_url }}
+          source_ref: ${{ matrix.source_ref }}
+          profile: hummer-coloros15
+          variant: sukisu-susfs-full-${{ matrix.version }}

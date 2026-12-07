@@ -80,6 +80,63 @@ on:
         type: boolean
         default: true
 
+  workflow_call:
+    inputs:
+      boot_url:
+        description: "boot.img 直链"
+        type: string
+        required: true
+      boot_sha256:
+        description: "可选：boot.img 的 SHA-256"
+        type: string
+        default: ""
+      profile:
+        description: "设备档案名（profiles/<name>.json）"
+        type: string
+        default: "hummer-coloros15"
+      source_ref:
+        description: "可选：手动指定内核源码 commit（优先于 profile）"
+        type: string
+        default: ""
+      variant:
+        description: "变体名，用于文件名和 Release tag"
+        type: string
+        default: "sukisu-susfs-full"
+      sukisu_ref:
+        description: "SukiSU 驱动 ref"
+        type: string
+        default: "builtin-new"
+      enable_susfs:
+        type: boolean
+        default: true
+      enable_droidspaces:
+        type: boolean
+        default: true
+      enable_cgroup_limits:
+        type: boolean
+        default: true
+      enable_ntsync:
+        type: boolean
+        default: true
+      enable_extras:
+        type: boolean
+        default: true
+      enable_usb_serial:
+        type: boolean
+        default: true
+      enable_bbr_default:
+        type: boolean
+        default: true
+      enable_nftables:
+        type: boolean
+        default: true
+      enable_nomount:
+        type: boolean
+        default: true
+      publish_release:
+        type: boolean
+        default: true
+
 permissions:
   contents: write
 
