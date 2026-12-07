@@ -289,3 +289,16 @@ scripts/integrate_baseband_guard.py    Baseband-guard LSM 接入（可选，默�
 scripts/try_patch.sh                   补丁应用/回滚
 modules/                               辅助模块 zip
 ```
+
+## 致谢
+
+感谢以下开源项目及其作者，本仓库的构建流程与功能补丁都建立在其工作之上：
+
+- **SukiSU-Nova** —— KernelSU 驱动与 root 管理器（默认 root 方案）
+- **SUSFS**（simonpunk）—— 内核级隐藏方案
+- **Droidspaces**（Goldzxcbug / ravindu644）—— 容器与 SYSVIPC KABI / NTsync / CVE 补丁
+- **NoMount**（maxsteeel）、**Baseband-guard**（vc-teahouse）
+- **APatch / KernelPatch**（bmax121）、**Magisk**（topjohnwu）
+- **OnePlusOSS** —— 官方内核源码
+
+尤其感谢这些社区补丁的作者们长期无偿的维护。
