@@ -75,6 +75,10 @@ on:
         description: "NoMount 内核支持"
         type: boolean
         default: true
+      enable_bbg:
+        description: "Baseband-guard LSM（防基带/引导链写入，默认关）"
+        type: boolean
+        default: false
       publish_release:
         description: "发布 GitHub Release"
         type: boolean
@@ -141,6 +145,9 @@ on:
       enable_nomount:
         type: boolean
         default: true
+      enable_bbg:
+        type: boolean
+        default: false
       publish_release:
         type: boolean
         default: true
@@ -175,6 +182,7 @@ env:
   ENABLE_BBR_DEFAULT: ${{ inputs.enable_bbr_default }}
   ENABLE_NFTABLES: ${{ inputs.enable_nftables }}
   ENABLE_NOMOUNT: ${{ inputs.enable_nomount }}
+  ENABLE_BBG: ${{ inputs.enable_bbg }}
   SUKISU_REPO: SukiSU-Nova/SukiSU-Nova
   SUKISU_API: https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova
   SUSFS_REPO: https://gitlab.com/simonpunk/susfs4ksu.git
@@ -188,6 +196,8 @@ env:
   NTSYNC_COMMIT: dc0f76bedd790b7738e5695509297ee71ca4a2c2
   NOMOUNT_REPO: maxsteeel/nomount
   NOMOUNT_COMMIT: dcd77d03e9912f397a586d7da81694d1628f170e
+  BBG_REPO: vc-teahouse/Baseband-guard
+  BBG_COMMIT: 48d9fdea643bcb41d204541400e9d8656b97a54f
   OVERLAY_COMMON: ${{ inputs.overlay_common }}
   COMMON_REF: ${{ inputs.common_ref }}
   COMMON_REPO: OnePlusOSS/android_kernel_common_oneplus_sm8750
@@ -484,6 +494,34 @@ jobs:
           grep -q 'fs/nomount/Kconfig' ws/kernel_platform/kernel/fs/Kconfig
           grep -q 'CONFIG_NOMOUNT' ws/kernel_platform/kernel/fs/Makefile
 
+      - name: Integrate Baseband-guard LSM (optional)
+        id: feat_bbg
+        if: ${{ inputs.enable_bbg }}
+        continue-on-error: true
+        run: |
+          set -euxo pipefail
+          rm -rf ws/baseband-guard
+          git init -q ws/baseband-guard
+          git -C ws/baseband-guard remote add origin "https://github.com/${BBG_REPO}.git"
+          git -C ws/baseband-guard fetch -q --depth 1 --no-tags origin "${BBG_COMMIT}" \
+            || git -C ws/baseband-guard fetch -q --no-tags --depth 200 origin main
+          git -C ws/baseband-guard checkout -q "${BBG_COMMIT}"
+          test "$(git -C ws/baseband-guard rev-parse HEAD)" = "${BBG_COMMIT}"
+          set +e
+          python3 scripts/integrate_baseband_guard.py \
+            ws/kernel_platform/kernel ws/baseband-guard
+          rc=$?
+          if [ "${rc}" -ne 0 ]; then
+            echo "::warning::Baseband-guard integration failed; feature disabled"
+            git -C ws/kernel_platform/kernel checkout -- . || true
+            git -C ws/kernel_platform/kernel clean -fd || true
+            exit 1
+          fi
+          set -e
+          grep -q 'baseband-guard/' ws/kernel_platform/kernel/security/Makefile
+          grep -q 'security/baseband-guard/Kconfig' ws/kernel_platform/kernel/security/Kconfig
+          test -e ws/kernel_platform/kernel/security/baseband-guard/baseband_guard.c
+
       - name: Report user-namespace fix status
         run: |
           set -euxo pipefail
@@ -671,6 +709,7 @@ jobs:
           FEAT_NTSYNC: ${{ steps.feat_ntsync.outcome }}
           FEAT_NFTABLES: ${{ steps.feat_nftables.outcome }}
           FEAT_NOMOUNT: ${{ steps.feat_nomount.outcome }}
+          FEAT_BBG: ${{ steps.feat_bbg.outcome }}
         run: |
           set -euxo pipefail
           export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
@@ -720,6 +759,12 @@ jobs:
           fi
           if [ "${ENABLE_NOMOUNT}" = "true" ]; then
             add_fragment "${FEAT_NOMOUNT}" config/hummer_nomount.config
+          fi
+          if [ "${ENABLE_BBG}" = "true" ]; then
+            add_fragment "${FEAT_BBG}" config/hummer_bbg.config
+            if [ "${FEAT_BBG}" = "success" ]; then
+              args+=(--lsm-append baseband_guard)
+            fi
           fi
           if [ "${ENABLE_EXTRAS}" = "true" ]; then
             args+=(--fragment config/hummer_extras.config)
@@ -829,6 +874,7 @@ jobs:
           FEAT_NTSYNC: ${{ steps.feat_ntsync.outcome }}
           FEAT_NFTABLES: ${{ steps.feat_nftables.outcome }}
           FEAT_NOMOUNT: ${{ steps.feat_nomount.outcome }}
+          FEAT_BBG: ${{ steps.feat_bbg.outcome }}
           SOURCE_REPO: ${{ steps.source.outputs.source_repo }}
           SOURCE_REF: ${{ steps.source.outputs.source_ref }}
           SOURCE_STRATEGY: ${{ steps.source.outputs.source_strategy }}
@@ -875,6 +921,8 @@ jobs:
             echo "nomount_enabled: $([ "${ENABLE_NOMOUNT}" = "true" ] && [ "${FEAT_NOMOUNT}" = "success" ] && echo true || echo false)"
             echo "nomount_mode: built-in"
             echo "nomount_commit: ${NOMOUNT_COMMIT}"
+            echo "bbg_enabled: $([ "${ENABLE_BBG}" = "true" ] && [ "${FEAT_BBG}" = "success" ] && echo true || echo false)"
+            echo "bbg_commit: ${BBG_COMMIT}"
             echo "clang: $(python3 -c 'import json;print(json.load(open("bootwork/boot-meta.json"))["clang"])')"
           } | tee build-info.txt
 

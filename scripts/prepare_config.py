@@ -35,6 +35,20 @@ def read_fragment(path: str) -> list[str]:
     return lines
 
 
+def append_lsm(output: list[str], modules: list[str]) -> None:
+    """Append module names to the CONFIG_LSM string, in place."""
+    for i, line in enumerate(output):
+        m = re.match(r'^CONFIG_LSM="([^"]*)"$', line)
+        if m:
+            existing = [x for x in m.group(1).split(",") if x]
+            for mod in modules:
+                if mod not in existing:
+                    existing.append(mod)
+            output[i] = 'CONFIG_LSM="' + ",".join(existing) + '"'
+            return
+    sys.stderr.write("prepare_config: CONFIG_LSM not found; --lsm-append ignored\n")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--stock", required=True, help="config extracted from the official boot.img")
@@ -42,6 +56,8 @@ def main() -> int:
                         help="config fragment (repeatable; later symbols win)")
     parser.add_argument("--localversion", required=True, help="value for CONFIG_LOCALVERSION")
     parser.add_argument("--out", default=".config")
+    parser.add_argument("--lsm-append", action="append", default=[],
+                        help="append module name(s) to CONFIG_LSM (repeatable)")
     args = parser.parse_args()
 
     with open(args.stock, encoding="utf-8", errors="replace") as handle:
@@ -72,6 +88,9 @@ def main() -> int:
     output.append(f'CONFIG_LOCALVERSION="{args.localversion}"')
     output.append("# CONFIG_LOCALVERSION_AUTO is not set")
     output.extend(fragment)
+
+    if args.lsm_append:
+        append_lsm(output, args.lsm_append)
 
     with open(args.out, "w", encoding="utf-8", newline="\n") as handle:
         handle.write("\n".join(output).rstrip("\n") + "\n")

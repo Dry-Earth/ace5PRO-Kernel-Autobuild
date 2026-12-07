@@ -58,6 +58,8 @@ WHITELIST_PREFIXES = (
     "KSU", "KPM",
     # NoMount / NTsync
     "NOMOUNT", "NTSYNC",
+    # Baseband-guard LSM（BBG / BBG_BLOCK_BOOT / BBG_BLOCK_RECOVERY）
+    "BBG",
     # nftables + netfilter 扩展 + ipset + ip6tables
     "NFT", "NF_TABLES", "NF_LOG", "NF_DUP_NETDEV", "NF_FLOW_TABLE",
     "IP_SET", "IP6_NF", "NETFILTER",
@@ -87,6 +89,8 @@ WHITELIST_EXACT = frozenset((
     "MACVTAP",
     # ABI：关闭符号裁剪（TRIM_UNUSED_KSYMS 及其白名单项）
     "TRIM_UNUSED_KSYMS", "UNUSED_KSYMS_WHITELIST",
+    # Baseband-guard：CONFIG_LSM 追加 baseband_guard
+    "LSM",
     # vendor 平台默认开启项，被 olddefconfig 显式化（非我们主动改动）
     "OPLUS_SCHED_GROUP_OPT", "OPLUS_SYSTEM_KERNEL_QCOM",
 ))

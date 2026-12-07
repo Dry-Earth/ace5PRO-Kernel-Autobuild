@@ -245,6 +245,7 @@ CONFIG_UNUSED_KSYMS_WHITELIST="abi_symbollist.raw"
 | SYSVIPC KABI 修复 | `ravindu644/Droidspaces-OSS` | 6.6.7/8 KABI 修复补丁 |
 | cgroup / NTsync 补丁 | `Goldzxcbug/Droidspaces_Kernel_patch` | commit `dc0f76b` |
 | NoMount | `maxsteeel/nomount` | commit `dcd77d0` |
+| Baseband-guard | `vc-teahouse/Baseband-guard` | commit `48d9fde`，可选 LSM（默认关） |
 
 ## 目录
 
@@ -261,6 +262,8 @@ scripts/prepare_config.py              stock config + fragment 合并
 scripts/adapt_susfs_patch.py           SUSFS 补丁按版本适配（6.6.30 / 6.6.66）
 scripts/verify_abi_config.py           config 双守卫（ABI 硬约束 + 白名单漂移对照）
 scripts/apply_*.py                     功能补丁
+scripts/integrate_nomount.py           NoMount 内核源码接入
+scripts/integrate_baseband_guard.py    Baseband-guard LSM 接入（可选，默认关）
 scripts/try_patch.sh                   补丁应用/回滚
 modules/                               辅助模块 zip
 ```
