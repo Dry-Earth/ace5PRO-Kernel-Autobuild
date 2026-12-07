@@ -501,6 +501,8 @@ jobs:
             refs/heads/android15-qpr1-release
             refs/heads/android15-qpr2-release
             refs/heads/android16-release
+            refs/heads/android14-release
+            refs/tags/android-14.0.0_r33
             refs/heads/main
           )
           ok=0
@@ -737,7 +739,7 @@ jobs:
           APATCH_TAG: ${{ steps.apatch.outputs.manager_tag }}
         run: |
           set -euxo pipefail
-          tag="coloros-${BUILD_DATE}-${DEVICE}-${VARIANT}-r${GITHUB_RUN_NUMBER}"
+          tag="coloros-${BUILD_DATE}-${DEVICE}-${VARIANT}-r${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           {
             echo "从 boot.img 驱动的自动构建。"
             echo
