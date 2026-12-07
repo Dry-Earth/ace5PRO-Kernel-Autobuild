@@ -135,18 +135,18 @@ gh release upload boot-source ./colorOS403boot.img --repo <owner>/<repo>
 
 然后把 Release 资产 URL 填进 `boot_url`。
 
-### 方式三：多版本矩阵化构建（403/408/505/861）
+### 方式三：多版本矩阵化构建（408/701/800/861）
 
-`.github/workflows/build-sukisu-matrix.yml` 一次触发并行产出多个 ColorOS 版本内核，每个版本调用 reusable 的 `build-sukisu-full.yml`，自动映射 boot 资产与源码 commit：
+`.github/workflows/build-sukisu-matrix.yml` 一次触发并行产出多个 ColorOS 版本内核，每个版本调用 reusable 的 `build-sukisu-full.yml`，自动映射 boot 资产与源码 commit（四个版本全部精确匹配公开同步 commit）：
 
-| 版本 | boot 资产 | source_ref | 匹配度 |
-|---|---|---|---|
-| 403 | `colorOS403boot.img` | `6bae970`（408） | 逼近（403 无公开 commit） |
-| 408 | `colorOS408boot.img` | `6bae970` | 精确 |
-| 505 | `colorOS505boot.img` | `6bae970`（408） | 逼近，需真机验证 |
-| 861 | `colorOS861boot.img` | `45fb33e6` | 精确 |
+| 版本 | boot 资产 | source_ref | 内核 | 匹配度 |
+|---|---|---|---|---|
+| 408 | `colorOS408boot.img` | `6bae970` | 6.6.30 | 精确 |
+| 701 | `colorOS701boot.img` | `0a71368d` | 6.6.30 | 精确 |
+| 800 | `colorOS800boot.img` | `e1c722df` | 6.6.30 | 精确 |
+| 861 | `colorOS861boot.img` | `45fb33e6` | 6.6.66 | 精确 |
 
-boot 资产由 `.github/workflows/collect-boot.yml` 从一加官方 CDN 采集：861 为 EDL 整包（`unzip` 抽 `IMAGES/boot.img`），505/408 为 OTA 全量包（`payload-dumper-go` 抽 boot 分区），403 为既有资产；全部落在 `boot-source` Release。
+boot 资产由 `.github/workflows/collect-boot.yml` 从一加官方 CDN 采集：861 为 EDL 整包（`unzip` 抽 `IMAGES/boot.img`），408/701/800 为 OTA 全量包（`payload-dumper-go` 抽 boot 分区）；全部落在 `boot-source` Release。
 
 ## Profile
 
@@ -191,7 +191,7 @@ boot 资产由 `.github/workflows/collect-boot.yml` 从一加官方 CDN 采集�
 SukiSU 变体额外叠加了：
 
 - **SUSFS v2.4.0**：来自 `simonpunk/susfs4ksu` 的 `gki-android15-6.6` 分支（commit `30b9dc77`）。上游补丁基于 android15-6.6（6.6.143），与本仓库的 ColorOS 树有差异，`scripts/adapt_susfs_patch.py` 会按内核版本在应用前做适配：
-  - **6.6.30（403/408/505，msm-kernel）**：去掉不存在的 `<trace/hooks/fs.h>`、`<linux/dma-buf.h>`、`<linux/zswap.h>` 三个 include 上下文；重写 `show_smaps_rollup()` 的 "Case 4" hunk（无花括号形式）；删除 `show_map_vma()` 里不存在的 `__fold_filemap_fixup_entry()`（16K folding 是 6.6.143+ 才有的 helper，6.6.30 用 `__VM_NO_COMPAT` 跳过 + `VMA_PAD_START` 填充）。
+  - **6.6.30（408/701/800，msm-kernel）**：去掉不存在的 `<trace/hooks/fs.h>`、`<linux/dma-buf.h>`、`<linux/zswap.h>` 三个 include 上下文；重写 `show_smaps_rollup()` 的 "Case 4" hunk（无花括号形式）；删除 `show_map_vma()` 里不存在的 `__fold_filemap_fixup_entry()`（16K folding 是 6.6.143+ 才有的 helper，6.6.30 用 `__VM_NO_COMPAT` 跳过 + `VMA_PAD_START` 填充）。
   - **6.6.66（861，GKI common 叠加）**：common 层已含上述 vendor hooks / 16K 助手，只需去掉 `<linux/dma-buf.h>` 一处 include 上下文。
   - 保留 `handle_selinux_setprocattr` 的 EINVAL 兜底，避免 isolated_app/WebView 的 setcon 被 SUSFS 拦截导致白屏。
 - **KPM**：`CONFIG_KPM=y`（SukiSU 内核补丁模块机制，会强制 `KALLSYMS_ALL`）。
@@ -228,7 +228,7 @@ CONFIG_UNUSED_KSYMS_WHITELIST="abi_symbollist.raw"
 - 只编译 `Image`，不编译 vendor 模块；刷入后 vendor_dlkm 仍是原厂
 - 不做 SuperKey 预置，APatch 走管理器签名验证模式
 - APatch 变体不启用 SUSFS；SUSFS 与 KPM 只在 SukiSU 变体（`build-sukisu-full.yml`）中启用
-- 861（`45fb33e6`，内核 6.6.66）单独编 msm-kernel 会因缺 common 层的 fs-verity 多缓冲区哈希 API 失败，需先叠加 `android_kernel_common_oneplus_sm8750`（`oneplus/sm8750_v_15.0.0_oneplus_ace5_pro`）；403/408/505 为 6.6.30
+- 861（`45fb33e6`，内核 6.6.66）单独编 msm-kernel 会因缺 common 层的 fs-verity 多缓冲区哈希 API 失败，需先叠加 `android_kernel_common_oneplus_sm8750`（`oneplus/sm8750_v_15.0.0_oneplus_ace5_pro`）；408/701/800 为 6.6.30
 
 ## 参考与上游
 
@@ -274,7 +274,7 @@ CONFIG_UNUSED_KSYMS_WHITELIST="abi_symbollist.raw"
 ```text
 .github/workflows/build.yml            APatch 主工作流
 .github/workflows/build-sukisu-full.yml SukiSU Nova + SUSFS + KPM 全开工作流（reusable）
-.github/workflows/build-sukisu-matrix.yml 多版本矩阵化构建（403/408/505/861）
+.github/workflows/build-sukisu-matrix.yml 多版本矩阵化构建（408/701/800/861）
 .github/workflows/collect-boot.yml     官方 boot.img 采集（OTA/EDL → boot-source Release）
 profiles/                              设备/ROM 档案
 config/                                内核配置片段
