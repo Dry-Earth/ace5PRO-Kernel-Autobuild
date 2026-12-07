@@ -57,6 +57,46 @@ ws/
 这样 `drivers/android/oplus_binder`、`kernel/oplus_cpu` 等符号链接才能解析，
 `init/Kconfig` 里的 `source "kernel/oplus_cpu/Kconfig"` 也才能正常工作。
 
+## OnePlusOSS 官方源码项目（SM8750 / Ace 5 Pro）
+
+Ace 5 Pro（hummer，PKR110，SM8750）在 `OnePlusOSS` 组织里相关的公开项目共 4 个：
+
+| 项目 | 角色 | 本仓库用途 |
+|---|---|---|
+| `android_kernel_oneplus_sm8750` | msm-kernel（vendor 完整内核） | ✅ `profile.source`，编译主内核 |
+| `android_kernel_modules_and_devicetree_oneplus_sm8750` | vendor 模块 + 设备树 | ✅ `profile.modules`，overlay vendor 驱动 |
+| `kernel_manifest` | 内核 manifest（官方源码组合清单） | 参照官方组合 / 升 16 用 |
+| `android_kernel_common_oneplus_sm8750` | GKI common 内核层 | ColorOS 16 时用（15 简化构建非必需） |
+
+### 各自的依据与价值
+
+**`android_kernel_oneplus_sm8750`（msm-kernel）**
+
+- 内核源码本体。`oneplus/sm8750_v_15.0.0_oneplus_ace5_pro` 分支公开同步了 4 个 ColorOS 15 版本：408（`6bae970`）、701（`0a71368d`）、800（`e1c722df`）、861（`45fb33e6`）。
+- 它自带 GKI common 内容（`android/abi_gki_aarch64_oplus` 等 ABI 定义都在此仓库内），所以「只编 Image」的简化构建不需要再单独拉 common。
+
+**`android_kernel_modules_and_devicetree_oneplus_sm8750`（vendor 模块 + 设备树）**
+
+- 主仓库把 `vendor/oplus` 和各 vendor 驱动做成符号链接，真正的驱动源码在这个配套仓库。构建时按 Android 原始目录布局 overlay 回来（见上文「源码布局」）。
+
+**`kernel_manifest`（内核 manifest）**
+
+- `oneplus/sm8750` 分支下的 `oneplus_ace5_pro.xml`（15）/ `oneplus_ace5_pro_b.xml`（16）是官方 repo 清单，权威定义了完整源码组合：
+  - `android_kernel_common_oneplus_sm8750` → `kernel_platform/common`
+  - `android_kernel_oneplus_sm8750` → `kernel_platform/msm-kernel`
+  - `android_kernel_modules_and_devicetree_oneplus_sm8750` → 根目录
+  - 以及一批 codelinaro 构建工具/prebuilts（bazel、clang、dtc 等）
+- 价值：印证了本仓库「msm-kernel + modules 两仓库」的用法是正确且完整的；将来升 ColorOS 16 时照着 `oneplus_ace5_pro_b.xml` 切换三个仓库的 ref 即可。
+
+**`android_kernel_common_oneplus_sm8750`（GKI common 层）**
+
+- 官方组合里的 common 层，但 msm-kernel 已自包含其内容，当前 ColorOS 15 简化构建未显式使用它。
+- 它有 `oneplus/sm8750_b_16.0.0_oneplus_ace5_pro` 分支，升 16 时与另外 3 个仓库配套使用。
+
+### ColorOS 16 就绪
+
+4 个项目**全部**提供 ColorOS 16（`b_16.0.0`）的 Ace 5 Pro 分支，最新同步到 `PKR110_16.0.10.500(CN01)`（2026-09-16）。后续升级只差把 profile 的 source/modules ref 切到 16 分支，再采集对应 boot.img。
+
 ## 使用方法
 
 ### 方式一：给 boot.img 直链（最简单）
@@ -94,6 +134,19 @@ gh release upload boot-source ./colorOS403boot.img --repo <owner>/<repo>
 ```
 
 然后把 Release 资产 URL 填进 `boot_url`。
+
+### 方式三：多版本矩阵化构建（403/408/505/861）
+
+`.github/workflows/build-sukisu-matrix.yml` 一次触发并行产出多个 ColorOS 版本内核，每个版本调用 reusable 的 `build-sukisu-full.yml`，自动映射 boot 资产与源码 commit：
+
+| 版本 | boot 资产 | source_ref | 匹配度 |
+|---|---|---|---|
+| 403 | `colorOS403boot.img` | `6bae970`（408） | 逼近（403 无公开 commit） |
+| 408 | `colorOS408boot.img` | `6bae970` | 精确 |
+| 505 | `colorOS505boot.img` | `6bae970`（408） | 逼近，需真机验证 |
+| 861 | `colorOS861boot.img` | `45fb33e6` | 精确 |
+
+boot 资产由 `.github/workflows/collect-boot.yml` 从一加官方 CDN 采集：861 为 EDL 整包（`unzip` 抽 `IMAGES/boot.img`），505/408 为 OTA 全量包（`payload-dumper-go` 抽 boot 分区），403 为既有资产；全部落在 `boot-source` Release。
 
 ## Profile
 
@@ -177,11 +230,29 @@ CONFIG_UNUSED_KSYMS_WHITELIST="abi_symbollist.raw"
 - 不做 SuperKey 预置，APatch 走管理器签名验证模式
 - APatch 变体不启用 SUSFS；SUSFS 与 KPM 只在 SukiSU 变体（`build-sukisu-full.yml`）中启用
 
+## 参考与上游
+
+| 用途 | 上游 | 说明 |
+|---|---|---|
+| 内核源码（msm-kernel） | `OnePlusOSS/android_kernel_oneplus_sm8750` | 主内核树，ColorOS 15 公开同步 |
+| vendor 模块 + 设备树 | `OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8750` | 配套 overlay 仓库 |
+| 官方源码清单 | `OnePlusOSS/kernel_manifest` | `oneplus_ace5_pro.xml`（15）/ `_b`（16） |
+| GKI common 层 | `OnePlusOSS/android_kernel_common_oneplus_sm8750` | 升 ColorOS 16 用 |
+| root 管理器 + 驱动 | `SukiSU-Nova/SukiSU-Nova` | KernelSU 驱动 + 管理器 APK，默认 root 方案 |
+| SUSFS | `gitlab.com/simonpunk/susfs4ksu`（`gki-android15-6.6`） | v2.4.0，commit `30b9dc77` |
+| APatch（另一变体） | `bmax121/APatch` + `bmax121/KernelPatch` | KernelPatch 预修补 boot.img |
+| 重打包工具 | `topjohnwu/Magisk` | `magiskboot` repack |
+| SYSVIPC KABI 修复 | `ravindu644/Droidspaces-OSS` | 6.6.7/8 KABI 修复补丁 |
+| cgroup / NTsync 补丁 | `Goldzxcbug/Droidspaces_Kernel_patch` | commit `dc0f76b` |
+| NoMount | `maxsteeel/nomount` | commit `dcd77d0` |
+
 ## 目录
 
 ```text
 .github/workflows/build.yml            APatch 主工作流
-.github/workflows/build-sukisu-full.yml SukiSU Nova + SUSFS + KPM 全开工作流
+.github/workflows/build-sukisu-full.yml SukiSU Nova + SUSFS + KPM 全开工作流（reusable）
+.github/workflows/build-sukisu-matrix.yml 多版本矩阵化构建（403/408/505/861）
+.github/workflows/collect-boot.yml     官方 boot.img 采集（OTA/EDL → boot-source Release）
 profiles/                              设备/ROM 档案
 config/                                内核配置片段
 scripts/inspect_boot.py                boot header + IKCONFIG 解析
