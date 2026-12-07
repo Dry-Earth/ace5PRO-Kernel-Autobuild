@@ -970,8 +970,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           SUKISU_TAG: ${{ steps.sukisu.outputs.manager_tag }}
+          FEAT_SUSFS: ${{ steps.feat_susfs.outcome }}
+          FEAT_DROIDSPACES: ${{ steps.feat_droidspaces.outcome }}
+          FEAT_CGROUP: ${{ steps.feat_cgroup.outcome }}
+          FEAT_NTSYNC: ${{ steps.feat_ntsync.outcome }}
+          FEAT_NFTABLES: ${{ steps.feat_nftables.outcome }}
+          FEAT_NOMOUNT: ${{ steps.feat_nomount.outcome }}
+          FEAT_BBG: ${{ steps.feat_bbg.outcome }}
+          FEAT_CVE: ${{ steps.feat_cve.outcome }}
         run: |
           set -euxo pipefail
+          feat() { if [ "$1" = "true" ] && [ "$2" = "success" ]; then echo "已启用"; else echo "未启用"; fi; }
           tag="coloros-${BUILD_DATE}-${DEVICE}-${VARIANT}-r${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           {
             echo "从 boot.img 驱动的自动构建（SukiSU Nova 默认管理器 + SUSFS 全开）。"
@@ -982,7 +991,20 @@ jobs:
             echo "- source: \`${SOURCE_REPO:-${{ steps.source.outputs.source_repo }}}@${SOURCE_REF:-${{ steps.source.outputs.source_ref }}}\`"
             echo "- source 解析方式: \`${SOURCE_STRATEGY:-${{ steps.source.outputs.source_strategy }}}\`"
             echo "- root: SukiSU Nova \`${SUKISU_REF}\`（默认管理器 ${SUKISU_TAG}）"
-            echo "- SUSFS: \`$([ "${SUSFS}" = "1" ] && echo v2.4.0 || echo disabled)\`"
+            echo
+            echo "支持项："
+            echo "- SukiSU (KernelSU + KPM)：已启用"
+            echo "- SUSFS：\`$([ "${SUSFS}" = "1" ] && echo v2.4.0 || echo 未启用)\`"
+            echo "- Droidspaces (SYSVIPC kABI)：$(feat "${ENABLE_DROIDSPACES}" "${FEAT_DROIDSPACES}")"
+            echo "- cgroup limits：$(feat "${ENABLE_CGROUP_LIMITS}" "${FEAT_CGROUP}")"
+            echo "- NTsync：$(feat "${ENABLE_NTSYNC}" "${FEAT_NTSYNC}")"
+            echo "- nftables：$(feat "${ENABLE_NFTABLES}" "${FEAT_NFTABLES}")"
+            echo "- NoMount：$(feat "${ENABLE_NOMOUNT}" "${FEAT_NOMOUNT}")"
+            echo "- Baseband-guard：$(feat "${ENABLE_BBG}" "${FEAT_BBG}")"
+            echo "- CVE-2026-43499 fix：$(feat "${ENABLE_CVE_FIX}" "${FEAT_CVE}")"
+            echo "- USB serial：${ENABLE_USB_SERIAL}"
+            echo "- BBR default：${ENABLE_BBR_DEFAULT}"
+            echo "- extras (TTL/NTFS3)：${ENABLE_EXTRAS}"
             echo
             echo "刷入：\`fastboot flash boot boot-${BUILD_DATE}-${VARIANT}.img\`"
             echo "管理器：\`SukiSU-Nova-manager.apk\`"
