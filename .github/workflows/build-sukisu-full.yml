@@ -1,0 +1,862 @@
+name: Build boot-driven kernel (SukiSU Nova + SUSFS full)
+
+# ColorOS 15 全开变体：以 SukiSU-Nova 为默认 root 管理器，内置 SukiSU 驱动，
+# 叠加 SUSFS v2.4.0，并保持其余功能（Droidspaces / cgroup / NTsync / nftables /
+# NoMount / extras / usbserial / BBR）全开。
+#
+# 与 build.yml（APatch）的区别：
+#   - root 走 CONFIG_KSU 内置驱动，不再用 KernelPatch 预修补 boot.img
+#   - 默认管理器换成 SukiSU-Nova（release 的 arm64 APK）
+#   - SUSFS 补丁来自 simonpunk/susfs4ksu 的 gki-android15-6.6 分支，尽力而为：
+#     不适配本树时自动回退为「SukiSU 无 SUSFS」，不阻塞构建
+#
+# 驱动用 builtin-new 分支（Kconfig 带 CONFIG_KSU_SUSFS / INLINE_HOOK）；
+# 无 SUSFS 时可把 sukisu_ref 设为 v3.0.0。
+
+on:
+  workflow_dispatch:
+    inputs:
+      boot_url:
+        description: "boot.img 直链（Release 资产、镜像站、网盘直链均可）"
+        required: true
+      boot_sha256:
+        description: "可选：boot.img 的 SHA-256"
+        required: false
+        default: ""
+      profile:
+        description: "设备档案名（profiles/<name>.json）"
+        required: false
+        default: "hummer-coloros15"
+      source_ref:
+        description: "可选：手动指定内核源码 commit（优先于 profile）"
+        required: false
+        default: ""
+      variant:
+        description: "变体名，用于文件名和 Release tag"
+        required: false
+        default: "sukisu-susfs-full"
+      sukisu_ref:
+        description: "SukiSU 驱动 ref（SUSFS 用 builtin-new，无 SUSFS 可 v3.0.0）"
+        required: false
+        default: "builtin-new"
+      enable_susfs:
+        description: "SUSFS v2.4.0（不适配本树时自动回退为无 SUSFS）"
+        type: boolean
+        default: true
+      enable_droidspaces:
+        description: "Droidspaces（SYSVIPC kABI 补丁）"
+        type: boolean
+        default: true
+      enable_cgroup_limits:
+        description: "实验：cgroup limits（CFS_BANDWIDTH / CGROUP_PIDS）"
+        type: boolean
+        default: true
+      enable_ntsync:
+        description: "NTsync 驱动"
+        type: boolean
+        default: true
+      enable_extras:
+        description: "TTL / NTFS3 等扩展"
+        type: boolean
+        default: true
+      enable_usb_serial:
+        description: "USB 串口（CH341 / CP210x / PL2303 / FTDI）"
+        type: boolean
+        default: true
+      enable_bbr_default:
+        description: "默认 TCP 拥塞控制设为 BBR"
+        type: boolean
+        default: true
+      enable_nftables:
+        description: "nftables（保留 struct net ABI）"
+        type: boolean
+        default: true
+      enable_nomount:
+        description: "NoMount 内核支持"
+        type: boolean
+        default: true
+      publish_release:
+        description: "发布 GitHub Release"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: boot-kernel-${{ inputs.profile }}-${{ inputs.variant }}
+  cancel-in-progress: false
+
+env:
+  DEVICE: hummer
+  PROFILE: ${{ inputs.profile }}
+  VARIANT: ${{ inputs.variant }}
+  BOOT_URL: ${{ inputs.boot_url }}
+  BOOT_SHA256: ${{ inputs.boot_sha256 }}
+  SOURCE_REF_INPUT: ${{ inputs.source_ref }}
+  SUKISU_REF: ${{ inputs.sukisu_ref }}
+  ENABLE_SUSFS: ${{ inputs.enable_susfs }}
+  ENABLE_DROIDSPACES: ${{ inputs.enable_droidspaces }}
+  ENABLE_CGROUP_LIMITS: ${{ inputs.enable_cgroup_limits }}
+  ENABLE_NTSYNC: ${{ inputs.enable_ntsync }}
+  ENABLE_EXTRAS: ${{ inputs.enable_extras }}
+  ENABLE_USB_SERIAL: ${{ inputs.enable_usb_serial }}
+  ENABLE_BBR_DEFAULT: ${{ inputs.enable_bbr_default }}
+  ENABLE_NFTABLES: ${{ inputs.enable_nftables }}
+  ENABLE_NOMOUNT: ${{ inputs.enable_nomount }}
+  SUKISU_REPO: SukiSU-Nova/SukiSU-Nova
+  SUKISU_API: https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova
+  SUSFS_REPO: https://gitlab.com/simonpunk/susfs4ksu.git
+  SUSFS_COMMIT: b41077f9aac029bc1f80df1257496a81ae3e572f
+  MAGISK_APK_URL: https://github.com/topjohnwu/Magisk/releases/download/v31.1/Magisk-v31.1.apk
+  MAGISK_SHA256: 89cefac0a318afa39fb3880c45c87b036c05bc1ebf02a7a715b7f8d7c26ac6e7
+  DROIDSPACES_COMMIT: 77e63323c937ae69e260aa8432d6f664997312c1
+  CGROUP_KABI_REPO: Goldzxcbug/Droidspaces_Kernel_patch
+  CGROUP_KABI_COMMIT: dc0f76bedd790b7738e5695509297ee71ca4a2c2
+  NTSYNC_REPO: Goldzxcbug/Droidspaces_Kernel_patch
+  NTSYNC_COMMIT: dc0f76bedd790b7738e5695509297ee71ca4a2c2
+  NOMOUNT_REPO: maxsteeel/nomount
+  NOMOUNT_COMMIT: dcd77d03e9912f397a586d7da81694d1628f170e
+
+jobs:
+  build:
+    name: Build from boot.img (SukiSU + SUSFS full)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Free disk space
+        run: |
+          set -euxo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h
+
+      - name: Checkout build repo
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
+            bc bison flex libssl-dev libelf-dev dwarves zip unzip \
+            build-essential python3 cpio rsync curl git jq \
+            lz4 bzip2 xz-utils zstd
+          pahole --version
+
+      - name: Download boot.img
+        run: |
+          set -euxo pipefail
+          mkdir -p bootwork
+          for attempt in 1 2 3; do
+            if curl -fL --retry 3 --retry-all-errors --connect-timeout 20 \
+                 -A "Mozilla/5.0" -o bootwork/stock-boot.img "${BOOT_URL}"; then
+              break
+            fi
+            [ "${attempt}" = "3" ] && exit 1
+            sleep 5
+          done
+          test -s bootwork/stock-boot.img
+          actual="$(sha256sum bootwork/stock-boot.img | awk '{print $1}')"
+          echo "boot sha256: ${actual}"
+          if [ -n "${BOOT_SHA256}" ]; then
+            echo "${BOOT_SHA256}  bootwork/stock-boot.img" | sha256sum -c -
+          fi
+          ls -lh bootwork/stock-boot.img
+
+      - name: Inspect boot.img (header / kernel / IKCONFIG)
+        run: |
+          set -euxo pipefail
+          python3 scripts/inspect_boot.py \
+            --boot bootwork/stock-boot.img \
+            --out-dir bootwork
+          cat bootwork/boot-meta.json
+          test -s bootwork/stock.config
+          grep -q '^CONFIG_IKCONFIG=y' bootwork/stock.config
+
+      - name: Resolve kernel source
+        id: source
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euxo pipefail
+          python3 scripts/resolve_source.py \
+            --meta bootwork/boot-meta.json \
+            --profile "profiles/${PROFILE}.json" \
+            --source-ref "${SOURCE_REF_INPUT}" \
+            --out "${GITHUB_OUTPUT}"
+
+      - name: Checkout kernel source at resolved commit
+        env:
+          SOURCE_REPO: ${{ steps.source.outputs.source_repo }}
+          SOURCE_REF: ${{ steps.source.outputs.source_ref }}
+        run: |
+          set -euxo pipefail
+          mkdir -p ws
+          git init -q ws/kernel_platform/kernel
+          git -C ws/kernel_platform/kernel remote add origin "https://github.com/${SOURCE_REPO}.git"
+          if ! git -C ws/kernel_platform/kernel fetch -q --depth 1 --no-tags origin "${SOURCE_REF}"; then
+            echo "==> direct commit fetch failed, fetching branch history"
+            git -C ws/kernel_platform/kernel fetch -q --no-tags --depth 300 origin "${SOURCE_REF}" \
+              || git -C ws/kernel_platform/kernel fetch -q --no-tags --depth 300 origin HEAD
+          fi
+          git -C ws/kernel_platform/kernel checkout -q "${SOURCE_REF}"
+          test "$(git -C ws/kernel_platform/kernel rev-parse HEAD)" = "${SOURCE_REF}"
+          echo "checked out ${SOURCE_REPO} @ ${SOURCE_REF}"
+
+      - name: Overlay vendor kernel sources
+        run: |
+          set -euxo pipefail
+          mod_repo="$(jq -r '.modules.repo // empty' "profiles/${PROFILE}.json")"
+          mod_ref="$(jq -r '.modules.ref // empty' "profiles/${PROFILE}.json")"
+          test -n "${mod_repo}" && test -n "${mod_ref}" \
+            || { echo "::error::profile has no modules.repo/modules.ref"; exit 1; }
+
+          rm -rf ws/modules
+          git init -q ws/modules
+          git -C ws/modules remote add origin "https://github.com/${mod_repo}.git"
+          git -C ws/modules sparse-checkout init --cone
+          git -C ws/modules sparse-checkout set \
+            vendor/oplus \
+            vendor/qcom/opensource/display-drivers \
+            kernel_platform/qcom/opensource/devicetree
+          git -C ws/modules fetch -q --depth 1 --filter=blob:none --no-tags origin "${mod_ref}"
+          git -C ws/modules checkout -q FETCH_HEAD
+
+          mkdir -p ws/vendor ws/kernel_platform/qcom/opensource
+          cp -a ws/modules/vendor/. ws/vendor/
+          rm -rf ws/kernel_platform/qcom/opensource/devicetree
+          cp -a ws/modules/kernel_platform/qcom/opensource/devicetree \
+            ws/kernel_platform/qcom/opensource/devicetree
+
+          test -f ws/vendor/oplus/kernel/cpu/Kconfig
+          test -f ws/vendor/qcom/opensource/display-drivers/oplus/common/trackpoint/oplus_trackpoint_report.h
+          test -d ws/kernel_platform/qcom/opensource/devicetree/qcom
+          test -f ws/kernel_platform/kernel/kernel/oplus_cpu/Kconfig
+          echo "vendor overlay ready"
+
+      - name: Verify source version matches boot.img
+        run: |
+          set -euxo pipefail
+          cd ws/kernel_platform/kernel
+          source_version="$(awk '/^VERSION =/{v=$3} /^PATCHLEVEL =/{p=$3} /^SUBLEVEL =/{s=$3} END{print v"."p"."s}' Makefile)"
+          boot_version="$(python3 -c 'import json;print(json.load(open("../../../bootwork/boot-meta.json"))["base_version"])')"
+          echo "source=${source_version} boot=${boot_version}"
+          test "${source_version}" = "${boot_version}"
+          test -f include/linux/sched.h
+          test -f fs/Kconfig
+
+      - name: Apply Droidspaces SYSVIPC kABI patch
+        id: feat_droidspaces
+        if: ${{ inputs.enable_droidspaces }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euxo pipefail
+          gh api "repos/ravindu644/Droidspaces-OSS/contents/Documentation/resources/kernel-patches/GKI/below-kernel-6.12/001.GKI-below-6.12-fix_sysvipc_kabi_6_7_8.patch?ref=${DROIDSPACES_COMMIT}" \
+            -H "Accept: application/vnd.github.raw" > /tmp/droidspaces.patch
+          bash scripts/try_patch.sh ws/kernel_platform/kernel /tmp/droidspaces.patch droidspaces
+          grep -q 'ANDROID_KABI_USE(6, struct sysv_sem sysvsem)' ws/kernel_platform/kernel/include/linux/sched.h
+
+      - name: Apply cgroup limits kABI patch (experimental)
+        id: feat_cgroup
+        if: ${{ inputs.enable_cgroup_limits }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euxo pipefail
+          gh api "repos/${CGROUP_KABI_REPO}/contents/cgroup_limits/fix_cgroup_limits_kabi_6.6.89.patch?ref=${CGROUP_KABI_COMMIT}" \
+            -H "Accept: application/vnd.github.raw" > /tmp/cgroup-kabi.patch
+          if grep -q 'CGROUP_SUBSYS_COUNT_ACTIVE' /tmp/cgroup-kabi.patch; then
+            set +e
+            python3 scripts/apply_cgroup_kabi_patch.py ws/kernel_platform/kernel /tmp/cgroup-kabi.patch
+            rc=$?
+            if [ "${rc}" -ne 0 ]; then
+              echo "::warning::cgroup limits patch does not apply to this tree; feature disabled"
+              git -C ws/kernel_platform/kernel checkout -- . || true
+              git -C ws/kernel_platform/kernel clean -fd || true
+              exit 1
+            fi
+            set -e
+            grep -q 'pids_cgrp_id' ws/kernel_platform/kernel/include/linux/cgroup-defs.h
+            grep -q 'cfs_rq_bandwidth' ws/kernel_platform/kernel/kernel/sched/sched.h
+          else
+            echo "::warning::unexpected cgroup patch content; feature disabled"
+            exit 1
+          fi
+
+      - name: Apply NTsync driver patch
+        id: feat_ntsync
+        if: ${{ inputs.enable_ntsync }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euxo pipefail
+          base="repos/${NTSYNC_REPO}/contents/NTsync"
+          gh api "${base}/ntsync_base.patch?ref=${NTSYNC_COMMIT}" \
+            -H "Accept: application/vnd.github.raw" > /tmp/ntsync-base.patch
+          gh api "${base}/ntsync_compat_android15-6.6.patch?ref=${NTSYNC_COMMIT}" \
+            -H "Accept: application/vnd.github.raw" > /tmp/ntsync-compat.patch
+          grep -q 'config NTSYNC' /tmp/ntsync-compat.patch
+          grep -q 'NTSYNC_TYPE_SEM' /tmp/ntsync-base.patch
+          printf '\n' >> /tmp/ntsync-base.patch
+          printf '\n' >> /tmp/ntsync-compat.patch
+          if [ -e ws/kernel_platform/kernel/drivers/misc/ntsync.c ]; then
+            echo "NTsync already present"
+            exit 0
+          fi
+          set +e
+          ( cd ws/kernel_platform/kernel && patch -p1 --forward --dry-run < /tmp/ntsync-base.patch >/dev/null 2>&1 ) &&
+          ( cd ws/kernel_platform/kernel && patch -p1 --forward --dry-run < /tmp/ntsync-compat.patch >/dev/null 2>&1 )
+          rc=$?
+          if [ "${rc}" -ne 0 ]; then
+            echo "::warning::NTsync patches do not apply cleanly; feature disabled"
+            git -C ws/kernel_platform/kernel checkout -- . || true
+            git -C ws/kernel_platform/kernel clean -fd || true
+            exit 1
+          fi
+          ( cd ws/kernel_platform/kernel && patch -p1 --forward < /tmp/ntsync-base.patch )
+          ( cd ws/kernel_platform/kernel && patch -p1 --forward < /tmp/ntsync-compat.patch )
+          set -e
+          test -e ws/kernel_platform/kernel/drivers/misc/ntsync.c
+          test -e ws/kernel_platform/kernel/include/uapi/linux/ntsync.h
+          grep -q 'obj-$(CONFIG_NTSYNC)' ws/kernel_platform/kernel/drivers/misc/Makefile
+          grep -q 'config NTSYNC' ws/kernel_platform/kernel/drivers/misc/Kconfig
+
+      - name: Apply nftables netns patch (keep struct net ABI)
+        id: feat_nftables
+        if: ${{ inputs.enable_nftables }}
+        continue-on-error: true
+        run: |
+          set -euxo pipefail
+          set +e
+          python3 scripts/apply_nftables_netns_patch.py ws/kernel_platform/kernel
+          rc=$?
+          if [ "${rc}" -ne 0 ]; then
+            echo "::warning::nftables patch does not apply to this tree; feature disabled"
+            git -C ws/kernel_platform/kernel checkout -- . || true
+            git -C ws/kernel_platform/kernel clean -fd || true
+            exit 1
+          fi
+          set -e
+          if grep -rq 'net->nft' \
+            ws/kernel_platform/kernel/include/net/netfilter/nf_tables.h \
+            ws/kernel_platform/kernel/net/netfilter/nf_tables_api.c \
+            ws/kernel_platform/kernel/net/netfilter/nf_tables_core.c; then
+            echo "::warning::net->nft references left after patch; feature disabled"
+            git -C ws/kernel_platform/kernel checkout -- . || true
+            git -C ws/kernel_platform/kernel clean -fd || true
+            exit 1
+          fi
+          grep -q 'u8[[:space:]]*gencursor;' ws/kernel_platform/kernel/include/net/netfilter/nf_tables.h
+
+      - name: Integrate NoMount kernel support
+        id: feat_nomount
+        if: ${{ inputs.enable_nomount }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euxo pipefail
+          mkdir -p ws
+          rm -rf ws/nomount
+          git init -q ws/nomount
+          git -C ws/nomount remote add origin "https://github.com/${NOMOUNT_REPO}.git"
+          git -C ws/nomount fetch -q --depth 1 --no-tags origin "${NOMOUNT_COMMIT}" \
+            || git -C ws/nomount fetch -q --no-tags --depth 200 origin master
+          git -C ws/nomount checkout -q "${NOMOUNT_COMMIT}"
+          test "$(git -C ws/nomount rev-parse HEAD)" = "${NOMOUNT_COMMIT}"
+          set +e
+          python3 scripts/integrate_nomount.py ws/kernel_platform/kernel ws/nomount/kernel/src
+          rc=$?
+          if [ "${rc}" -ne 0 ]; then
+            echo "::warning::NoMount integration failed; feature disabled"
+            git -C ws/kernel_platform/kernel checkout -- . || true
+            git -C ws/kernel_platform/kernel clean -fd || true
+            exit 1
+          fi
+          set -e
+          test -e ws/kernel_platform/kernel/fs/nomount/nomount.c
+          grep -q 'fs/nomount/Kconfig' ws/kernel_platform/kernel/fs/Kconfig
+          grep -q 'CONFIG_NOMOUNT' ws/kernel_platform/kernel/fs/Makefile
+
+      - name: Report user-namespace fix status
+        run: |
+          set -euxo pipefail
+          if grep -q 'waiter_task' ws/kernel_platform/kernel/kernel/locking/rtmutex.c; then
+            echo "CVE-2026-43499 user-ns fix present"
+          else
+            echo "::warning::CVE-2026-43499 user-ns fix is not present in this source tree"
+          fi
+
+      # SUSFS 补丁只改 fs/ 与 security/ 的通用文件，不碰 SukiSU 驱动目录，
+      # 所以放在 SukiSU 集成之前，保证失败回滚时树上还没有嵌套的 KernelSU/.git。
+      - name: Apply SUSFS v2.4.0 (gki-android15-6.6)
+        id: feat_susfs
+        if: ${{ inputs.enable_susfs }}
+        continue-on-error: true
+        run: |
+          set -euxo pipefail
+          git init -q ws/susfs
+          git -C ws/susfs remote add origin "${SUSFS_REPO}"
+          if ! git -C ws/susfs fetch -q --depth 1 --no-tags origin "${SUSFS_COMMIT}"; then
+            git -C ws/susfs fetch -q --no-tags --depth 200 origin gki-android15-6.6
+          fi
+          git -C ws/susfs checkout -q "${SUSFS_COMMIT}"
+          grep -q 'SUSFS_VERSION "v2.4.0"' ws/susfs/kernel_patches/include/linux/susfs.h
+
+          cp ws/susfs/kernel_patches/fs/susfs.c ws/kernel_platform/kernel/fs/
+          cp ws/susfs/kernel_patches/include/linux/susfs.h \
+             ws/susfs/kernel_patches/include/linux/susfs_def.h \
+             ws/kernel_platform/kernel/include/linux/
+          bash scripts/try_patch.sh ws/kernel_platform/kernel \
+            "${GITHUB_WORKSPACE}/ws/susfs/kernel_patches/50_add_susfs_in_gki-android15-6.6.patch" susfs
+
+          # SUSFS setprocattr 修复：普通 app/WebView 的 setcon 不能被 SUSFS 拦截，
+          # 否则 isolated_app 渲染器 (uid 9900x) 得到 -EINVAL，模块 WebUI 白屏。
+          python3 - <<'PY'
+          import re
+
+          def sub_once(path, pattern, repl, what):
+              src = open(path, encoding="utf-8", errors="surrogateescape", newline="").read()
+              new, n = re.subn(pattern, lambda m: repl, src, count=1, flags=re.S)
+              assert n == 1, f"{what}: pattern not found in {path}"
+              open(path, "w", encoding="utf-8", errors="surrogateescape", newline="").write(new)
+
+          susfs = "ws/kernel_platform/kernel/fs/susfs.c"
+          sub_once(
+              susfs,
+              r"struct st_susfs_sus_type_hlist \{\n\tstruct hlist_node\s+node;\n\};",
+              "struct st_susfs_sus_type_hlist {\n"
+              "\tstruct hlist_node                       node;\n"
+              "\tu32                                     type_value;\n"
+              "};",
+              "sus type struct",
+          )
+          sub_once(
+              susfs,
+              r"\thash_add_rcu\(SUS_TYPE_HLIST, &new_entry->node, type_value\);",
+              "\tnew_entry->type_value = type_value;\n"
+              "\thash_add_rcu(SUS_TYPE_HLIST, &new_entry->node, type_value);",
+              "sus type store",
+          )
+          sub_once(
+              susfs,
+              r"bool susfs_is_sus_type_rcu\(u32 type_value\) \{\n"
+              r"\tstruct st_susfs_sus_type_hlist \*entry = NULL;\n\n"
+              r"\thash_for_each_possible_rcu\(SUS_TYPE_HLIST, entry, node, type_value\) \{\n"
+              r"\t\treturn true;\n\t\}\n\treturn false;\n\}",
+              "bool susfs_is_sus_type_rcu(u32 type_value)\n"
+              "{\n"
+              "\tstruct st_susfs_sus_type_hlist *entry = NULL;\n\n"
+              "\thash_for_each_possible_rcu(SUS_TYPE_HLIST, entry, node, type_value) {\n"
+              "\t\tif (entry->type_value == type_value)\n"
+              "\t\t\treturn true;\n"
+              "\t}\n"
+              "\treturn false;\n"
+              "}",
+              "sus type compare",
+          )
+
+          hooks = "ws/kernel_platform/kernel/security/selinux/hooks.c"
+          sub_once(
+              hooks,
+              r"static int handle_selinux_setprocattr\(const char \*name, void \*value, size_t size\)\n\{.*?\n\}",
+              "static int handle_selinux_setprocattr(const char *name, void *value, size_t size)\n"
+              "{\n"
+              "\tint ret;\n\n"
+              "\tif (likely(!strcmp(name, \"current\") &&\n"
+              "\t\t   current_uid().val >= 10000 &&\n"
+              "\t\t   ksu_selinux_hide_running)) {\n"
+              "\t\tret = susfs_selinux_setprocattr(name, value, size);\n"
+              "\t\tif (ret != -EINVAL)\n"
+              "\t\t\treturn ret;\n"
+              "\t\tpr_info_ratelimited(\"susfs: setprocattr EINVAL fallback uid=%u ctx='%.*s'\\n\",\n"
+              "\t\t\t\t    current_uid().val, (int)size, (char *)value);\n"
+              "\t}\n"
+              "\treturn selinux_setprocattr(name, value, size);\n"
+              "}",
+              "setprocattr hook",
+          )
+          print("SUSFS setprocattr patches applied")
+          PY
+          test -e ws/kernel_platform/kernel/fs/susfs.c
+          grep -m1 'SUSFS_VERSION' ws/kernel_platform/kernel/include/linux/susfs.h
+          grep -n 'type_value == type_value' ws/kernel_platform/kernel/fs/susfs.c
+          grep -n 'setprocattr EINVAL fallback' ws/kernel_platform/kernel/security/selinux/hooks.c
+
+      - name: Integrate SukiSU Nova builtin driver
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 --branch "${SUKISU_REF}" \
+            "https://github.com/${SUKISU_REPO}.git" \
+            ws/kernel_platform/kernel/KernelSU
+          cd ws/kernel_platform/kernel
+          ln -sf ../KernelSU/kernel drivers/kernelsu
+          grep -q 'kernelsu' drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
+          if ! grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig; then
+            python3 - <<'PY'
+          p = "drivers/Kconfig"
+          src = open(p, encoding="utf-8", errors="surrogateescape", newline="").read()
+          idx = src.rfind("endmenu")
+          assert idx != -1, "no endmenu in drivers/Kconfig"
+          src = src[:idx] + 'source "drivers/kernelsu/Kconfig"\n\n' + src[idx:]
+          open(p, "w", encoding="utf-8", errors="surrogateescape", newline="").write(src)
+          PY
+          fi
+          test -L drivers/kernelsu
+          grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig
+          grep -q 'kernelsu' drivers/Makefile
+
+      - name: Resolve official SukiSU Nova manager APK
+        id: sukisu
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          release_json=$(gh api "repos/${SUKISU_REPO}/releases/latest")
+          tag=$(printf '%s' "${release_json}" | jq -r '.tag_name // empty')
+          asset=$(printf '%s' "${release_json}" \
+            | jq -c '[.assets[] | select(.name | test("arm64-v8a-release\\.apk$"))] | first')
+          apk_name=$(printf '%s' "${asset}" | jq -r '.name // empty')
+          apk_url=$(printf '%s' "${asset}" | jq -r '.browser_download_url // empty')
+          apk_sha=$(printf '%s' "${asset}" | jq -r '.digest // empty' | sed 's/^sha256://')
+          test -n "${tag}" && test -n "${apk_name}" && test -n "${apk_url}" \
+            || { echo "::error::SukiSU release has no arm64 manager APK"; exit 1; }
+          {
+            echo "manager_tag=${tag}"
+            echo "apk_name=${apk_name}"
+            echo "apk_url=${apk_url}"
+            echo "apk_sha256=${apk_sha}"
+          } | tee -a "${GITHUB_OUTPUT}"
+
+      # Kconfig probes the toolchain (scripts/Kconfig.include checks ld.lld),
+      # so clang must be in place before olddefconfig runs.
+      - name: Restore clang
+        id: clang-cache
+        uses: actions/cache@v5
+        with:
+          path: clang-stock
+          key: ${{ runner.os }}-clang-${{ steps.source.outputs.source_version }}-${{ hashFiles('bootwork/boot-meta.json') }}-v1
+
+      - name: Download clang (${{ steps.source.outputs.source_version }} boot toolchain)
+        if: steps.clang-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euxo pipefail
+          rev="$(python3 -c 'import json;print(json.load(open("bootwork/boot-meta.json"))["clang"])')"
+          test -n "${rev}" || { echo "::error::boot.img has no clang banner"; exit 1; }
+          base="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive"
+          refs=(
+            refs/heads/android15-release
+            refs/heads/android15-qpr1-release
+            refs/heads/android15-qpr2-release
+            refs/heads/android16-release
+            refs/heads/android14-release
+            refs/tags/android-14.0.0_r33
+            refs/heads/main
+          )
+          ok=0
+          for attempt in 1 2 3; do
+            for ref in "${refs[@]}"; do
+              url="${base}/${ref}/clang-${rev}.tar.gz"
+              echo "==> ${url}"
+              rm -f /tmp/clang.tar.gz
+              if ! curl -fL --retry 3 --retry-all-errors --retry-delay 5 \
+                   --connect-timeout 20 -o /tmp/clang.tar.gz "${url}"; then
+                continue
+              fi
+              if ! gzip -t /tmp/clang.tar.gz; then
+                echo "::warning::corrupt gzip from ${url}"
+                continue
+              fi
+              rm -rf clang-stock
+              mkdir -p clang-stock
+              if tar -xzf /tmp/clang.tar.gz -C clang-stock; then
+                ok=1
+                break
+              fi
+            done
+            [ "${ok}" = "1" ] && break
+            sleep 10
+          done
+          test "${ok}" = "1"
+          test -x clang-stock/bin/clang
+          clang-stock/bin/clang --version | head -n 2
+
+      - name: Verify clang
+        run: |
+          set -euxo pipefail
+          rev="$(python3 -c 'import json;print(json.load(open("bootwork/boot-meta.json"))["clang"])')"
+          clang-stock/bin/clang --version | grep -q "${rev#r}"
+
+      - name: Prepare kernel config (stock boot config + SukiSU/SUSFS + fragments)
+        env:
+          FEAT_SUSFS: ${{ steps.feat_susfs.outcome }}
+          FEAT_DROIDSPACES: ${{ steps.feat_droidspaces.outcome }}
+          FEAT_CGROUP: ${{ steps.feat_cgroup.outcome }}
+          FEAT_NTSYNC: ${{ steps.feat_ntsync.outcome }}
+          FEAT_NFTABLES: ${{ steps.feat_nftables.outcome }}
+          FEAT_NOMOUNT: ${{ steps.feat_nomount.outcome }}
+        run: |
+          set -euxo pipefail
+          export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
+          meta_localversion="$(python3 -c 'import json;print(json.load(open("bootwork/boot-meta.json"))["localversion"])')"
+          meta_release="$(python3 -c 'import json;print(json.load(open("bootwork/boot-meta.json"))["release"])')"
+          echo "KERNEL_RELEASE=${meta_release}" >> "${GITHUB_ENV}"
+          echo "LOCALVERSION=" >> "${GITHUB_ENV}"
+
+          rm -rf ws/kernel_platform/kernel/.git
+
+          args=(
+            --stock bootwork/stock.config
+            --fragment config/hummer_coloros15_overrides.config
+            --localversion="${meta_localversion}"
+            --out ws/kernel_platform/kernel/.config
+          )
+
+          if [ "${ENABLE_SUSFS}" = "true" ] && [ "${FEAT_SUSFS}" = "success" ]; then
+            args+=(--fragment config/hummer_sukisu_susfs.config)
+            echo "SUSFS=1" >> "${GITHUB_ENV}"
+          else
+            args+=(--fragment config/hummer_sukisu.config)
+            echo "SUSFS=0" >> "${GITHUB_ENV}"
+            echo "::warning::SUSFS disabled or patch failed; falling back to SukiSU without SUSFS"
+          fi
+
+          add_fragment() {
+            feature="$1"; fragment="$2"
+            if [ "${feature}" = "success" ]; then
+              args+=(--fragment "${fragment}")
+            else
+              echo "::warning::skipping ${fragment}: patch outcome is '${feature}'"
+            fi
+          }
+
+          if [ "${ENABLE_DROIDSPACES}" = "true" ]; then
+            add_fragment "${FEAT_DROIDSPACES}" config/hummer_droidspaces.config
+          fi
+          if [ "${ENABLE_CGROUP_LIMITS}" = "true" ]; then
+            add_fragment "${FEAT_CGROUP}" config/hummer_cgroup_test.config
+          fi
+          if [ "${ENABLE_NTSYNC}" = "true" ]; then
+            add_fragment "${FEAT_NTSYNC}" config/hummer_ntsync.config
+          fi
+          if [ "${ENABLE_NFTABLES}" = "true" ]; then
+            add_fragment "${FEAT_NFTABLES}" config/hummer_nftables.config
+          fi
+          if [ "${ENABLE_NOMOUNT}" = "true" ]; then
+            add_fragment "${FEAT_NOMOUNT}" config/hummer_nomount.config
+          fi
+          if [ "${ENABLE_EXTRAS}" = "true" ]; then
+            args+=(--fragment config/hummer_extras.config)
+          fi
+          if [ "${ENABLE_USB_SERIAL}" = "true" ]; then
+            args+=(--fragment config/hummer_usbserial.config)
+          fi
+          if [ "${ENABLE_BBR_DEFAULT}" = "true" ]; then
+            args+=(--fragment config/hummer_bbr.config)
+          fi
+
+          python3 scripts/prepare_config.py "${args[@]}"
+          cd ws/kernel_platform/kernel
+          make ARCH=arm64 LLVM=1 olddefconfig
+
+      - name: Verify config and release string
+        run: |
+          set -euxo pipefail
+          export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
+          cd ws/kernel_platform/kernel
+          grep -q '^CONFIG_KSU=y' .config
+          grep -q '^CONFIG_KALLSYMS=y' .config
+          grep -q '^CONFIG_KALLSYMS_ALL=y' .config
+          grep -q '^CONFIG_MODULES=y' .config
+          grep -q '^CONFIG_MODVERSIONS=y' .config
+          grep -q '^# CONFIG_TRIM_UNUSED_KSYMS is not set' .config
+          grep -q '^# CONFIG_KASAN is not set' .config || true
+          if [ "${SUSFS}" = "1" ]; then
+            grep -q '^CONFIG_KSU_SUSFS=y' .config
+            grep -q '^CONFIG_KSU_SUSFS_INLINE_HOOK=y' .config
+          fi
+          computed="$(make -s ARCH=arm64 LLVM=1 kernelrelease)"
+          echo "kernelrelease: ${computed}"
+          test "${computed}" = "${KERNEL_RELEASE}"
+
+      - name: Install UAPI headers
+        run: |
+          set -euxo pipefail
+          export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
+          cd ws/kernel_platform/kernel
+          make ARCH=arm64 LLVM=1 headers_install
+          test -d usr/include
+
+      - name: Build kernel Image
+        run: |
+          set -euxo pipefail
+          export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
+          cd ws/kernel_platform/kernel
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" Image \
+            KERNELRELEASE="${KERNEL_RELEASE}" \
+            KBUILD_BUILD_USER=nobody \
+            KBUILD_BUILD_HOST=android-build
+          ls -lh arch/arm64/boot/Image
+          strings arch/arm64/boot/Image | grep -m1 "Linux version"
+          strings arch/arm64/boot/Image | grep -q "Linux version ${KERNEL_RELEASE} "
+
+      - name: Prepare magiskboot
+        run: |
+          set -euxo pipefail
+          curl -fL --retry 3 --retry-all-errors -o Magisk.apk "${MAGISK_APK_URL}"
+          echo "${MAGISK_SHA256}  Magisk.apk" | sha256sum -c -
+          unzip -o Magisk.apk lib/x86_64/libmagiskboot.so -d magisk
+          install -m 755 magisk/lib/x86_64/libmagiskboot.so bootwork/magiskboot
+
+      - name: Repack boot.img
+        id: repack
+        run: |
+          set -euxo pipefail
+          build_date="$(date -u +%Y%m%d)"
+          echo "BUILD_DATE=${build_date}" >> "${GITHUB_ENV}"
+          echo "boot_img=boot-${build_date}-${VARIANT}.img" >> "${GITHUB_OUTPUT}"
+          cd bootwork
+          ./magiskboot unpack stock-boot.img
+          cp ../ws/kernel_platform/kernel/arch/arm64/boot/Image kernel
+          ./magiskboot repack stock-boot.img "../boot-${build_date}-${VARIANT}.img"
+          cd ..
+          test -s "boot-${build_date}-${VARIANT}.img"
+          ls -lh "boot-${build_date}-${VARIANT}.img"
+          strings "boot-${build_date}-${VARIANT}.img" | grep -m1 "Linux version"
+
+      - name: Package helper modules
+        run: |
+          set -euxo pipefail
+          mkdir -p modules-zip
+          ( cd modules/ntsync && zip -r9 "${GITHUB_WORKSPACE}/modules-zip/NTsync-perm.zip" . >/dev/null )
+          ( cd modules/bbr   && zip -r9 "${GITHUB_WORKSPACE}/modules-zip/BBR-enable.zip" . >/dev/null )
+          ( cd modules/logbox && zip -r9 "${GITHUB_WORKSPACE}/modules-zip/LogBox.zip" . >/dev/null )
+
+      - name: Download official SukiSU Nova manager APK
+        env:
+          SUKISU_MANAGER_APK_URL: ${{ steps.sukisu.outputs.apk_url }}
+          SUKISU_MANAGER_APK_SHA256: ${{ steps.sukisu.outputs.apk_sha256 }}
+        run: |
+          set -euxo pipefail
+          curl -fL --retry 3 --retry-all-errors -o SukiSU-Nova-manager.apk "${SUKISU_MANAGER_APK_URL}"
+          if [ -n "${SUKISU_MANAGER_APK_SHA256}" ]; then
+            echo "${SUKISU_MANAGER_APK_SHA256}  SukiSU-Nova-manager.apk" | sha256sum -c -
+          fi
+          ls -lh SukiSU-Nova-manager.apk
+
+      - name: Write build info
+        env:
+          FEAT_SUSFS: ${{ steps.feat_susfs.outcome }}
+          FEAT_DROIDSPACES: ${{ steps.feat_droidspaces.outcome }}
+          FEAT_CGROUP: ${{ steps.feat_cgroup.outcome }}
+          FEAT_NTSYNC: ${{ steps.feat_ntsync.outcome }}
+          FEAT_NFTABLES: ${{ steps.feat_nftables.outcome }}
+          FEAT_NOMOUNT: ${{ steps.feat_nomount.outcome }}
+          SOURCE_REPO: ${{ steps.source.outputs.source_repo }}
+          SOURCE_REF: ${{ steps.source.outputs.source_ref }}
+          SOURCE_STRATEGY: ${{ steps.source.outputs.source_strategy }}
+          SUKISU_TAG: ${{ steps.sukisu.outputs.manager_tag }}
+          SUKISU_APK_NAME: ${{ steps.sukisu.outputs.apk_name }}
+          SUKISU_APK_URL: ${{ steps.sukisu.outputs.apk_url }}
+          SUKISU_APK_SHA: ${{ steps.sukisu.outputs.apk_sha256 }}
+        run: |
+          set -euxo pipefail
+          cp ws/kernel_platform/kernel/.config kernel.config
+          cp bootwork/stock.config stock.config
+          cp bootwork/boot-meta.json boot-meta.json
+          echo "${KERNEL_RELEASE}" > kernelrelease.txt
+          {
+            echo "device: ${DEVICE}"
+            echo "profile: ${PROFILE}"
+            echo "variant: ${VARIANT}"
+            echo "build_date: ${BUILD_DATE}"
+            echo "boot_url: ${BOOT_URL}"
+            echo "boot_sha256: $(python3 -c 'import json;print(json.load(open("bootwork/boot-meta.json"))["boot_sha256"])')"
+            echo "boot_release: ${KERNEL_RELEASE}"
+            echo "source_repo: ${SOURCE_REPO}"
+            echo "source_ref: ${SOURCE_REF}"
+            echo "source_strategy: ${SOURCE_STRATEGY}"
+            echo "root_manager: SukiSU Nova (default)"
+            echo "sukisu_ref: ${SUKISU_REF}"
+            echo "sukisu_manager: ${SUKISU_TAG}"
+            echo "sukisu_manager_apk: ${SUKISU_APK_NAME}"
+            echo "sukisu_manager_apk_url: ${SUKISU_APK_URL}"
+            echo "sukisu_manager_apk_sha256: ${SUKISU_APK_SHA}"
+            echo "kernelsu_enabled: true"
+            echo "susfs_enabled: $([ "${ENABLE_SUSFS}" = "true" ] && [ "${FEAT_SUSFS}" = "success" ] && echo true || echo false)"
+            echo "susfs_commit: ${SUSFS_COMMIT}"
+            echo "apatch_enabled: false"
+            echo "droidspaces_enabled: $([ "${ENABLE_DROIDSPACES}" = "true" ] && [ "${FEAT_DROIDSPACES}" = "success" ] && echo true || echo false)"
+            echo "cgroup_limits_enabled: $([ "${ENABLE_CGROUP_LIMITS}" = "true" ] && [ "${FEAT_CGROUP}" = "success" ] && echo true || echo false)"
+            echo "ntsync_enabled: $([ "${ENABLE_NTSYNC}" = "true" ] && [ "${FEAT_NTSYNC}" = "success" ] && echo true || echo false)"
+            echo "extras_enabled: ${ENABLE_EXTRAS}"
+            echo "usb_serial_enabled: ${ENABLE_USB_SERIAL}"
+            echo "usb_serial_ftdi: $([ "${ENABLE_USB_SERIAL}" = "true" ] && echo built-in || echo vendor)"
+            echo "bbr_default: ${ENABLE_BBR_DEFAULT}"
+            echo "nftables_enabled: $([ "${ENABLE_NFTABLES}" = "true" ] && [ "${FEAT_NFTABLES}" = "success" ] && echo true || echo false)"
+            echo "nomount_enabled: $([ "${ENABLE_NOMOUNT}" = "true" ] && [ "${FEAT_NOMOUNT}" = "success" ] && echo true || echo false)"
+            echo "nomount_mode: built-in"
+            echo "nomount_commit: ${NOMOUNT_COMMIT}"
+            echo "clang: $(python3 -c 'import json;print(json.load(open("bootwork/boot-meta.json"))["clang"])')"
+          } | tee build-info.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: boot-kernel-${{ inputs.profile }}-${{ inputs.variant }}-${{ github.run_number }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            boot-*.img
+            modules-zip/*.zip
+            SukiSU-Nova-manager.apk
+            build-info.txt
+            kernel.config
+            stock.config
+            boot-meta.json
+            kernelrelease.txt
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          SUKISU_TAG: ${{ steps.sukisu.outputs.manager_tag }}
+        run: |
+          set -euxo pipefail
+          tag="coloros-${BUILD_DATE}-${DEVICE}-${VARIANT}-r${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          {
+            echo "从 boot.img 驱动的自动构建（SukiSU Nova 默认管理器 + SUSFS 全开）。"
+            echo
+            echo "- profile: \`${PROFILE}\`"
+            echo "- boot: \`${BOOT_URL}\`"
+            echo "- kernel release: \`${KERNEL_RELEASE}\`"
+            echo "- source: \`${SOURCE_REPO:-${{ steps.source.outputs.source_repo }}}@${SOURCE_REF:-${{ steps.source.outputs.source_ref }}}\`"
+            echo "- source 解析方式: \`${SOURCE_STRATEGY:-${{ steps.source.outputs.source_strategy }}}\`"
+            echo "- root: SukiSU Nova \`${SUKISU_REF}\`（默认管理器 ${SUKISU_TAG}）"
+            echo "- SUSFS: \`$([ "${SUSFS}" = "1" ] && echo v2.4.0 || echo disabled)\`"
+            echo
+            echo "刷入：\`fastboot flash boot boot-${BUILD_DATE}-${VARIANT}.img\`"
+            echo "管理器：\`SukiSU-Nova-manager.apk\`"
+            echo
+            echo "如果某个功能补丁不适配该源码树，构建会自动跳过并在 build-info.txt 中标记为 false。"
+          } > release-notes.md
+          gh release create "${tag}" \
+            --title "ColorOS 15 boot-driven ${BUILD_DATE} · ${DEVICE} · ${VARIANT} (SukiSU+SUSFS)" \
+            --notes-file release-notes.md \
+            boot-*.img \
+            modules-zip/*.zip \
+            SukiSU-Nova-manager.apk \
+            build-info.txt \
+            kernel.config \
+            stock.config \
+            boot-meta.json \
+            kernelrelease.txt
