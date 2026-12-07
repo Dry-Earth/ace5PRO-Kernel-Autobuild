@@ -28,9 +28,12 @@ NETNS_BLOCK = """#if defined(CONFIG_NF_TABLES) || defined(CONFIG_NF_TABLES_MODUL
 #endif
 """
 
-PERTNET_END = """static inline u64 nft_net_tstamp(const struct net *net)
+# The per-net block ends with nft_pernet(). Older 6.6 trees (e.g. 6.6.30)
+# have no nft_net_tstamp() helper, so anchor on the nft_pernet() definition
+# instead of on whatever happens to follow it.
+PERTNET_END = """static inline struct nftables_pernet *nft_pernet(const struct net *net)
 {
-\treturn nft_pernet(net)->tstamp;
+\treturn net_generic(net, nf_tables_net_id);
 }
 
 """

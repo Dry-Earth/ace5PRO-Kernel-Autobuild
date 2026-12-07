@@ -404,6 +404,65 @@ jobs:
             echo "kpimg_sha256=${kpimg_sha}"
           } | tee -a "${GITHUB_OUTPUT}"
 
+      # Kconfig probes the toolchain (scripts/Kconfig.include checks ld.lld),
+      # so clang must be in place before olddefconfig runs.
+      - name: Restore clang
+        id: clang-cache
+        uses: actions/cache@v5
+        with:
+          path: clang-stock
+          key: ${{ runner.os }}-clang-${{ steps.source.outputs.source_version }}-${{ hashFiles('bootwork/boot-meta.json') }}-v1
+
+      - name: Download clang (${{ steps.source.outputs.source_version }} boot toolchain)
+        if: steps.clang-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euxo pipefail
+          rev="$(python3 -c 'import json;print(json.load(open("bootwork/boot-meta.json"))["clang"])')"
+          test -n "${rev}" || { echo "::error::boot.img has no clang banner"; exit 1; }
+          base="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive"
+          refs=(
+            refs/heads/android15-release
+            refs/heads/android15-qpr1-release
+            refs/heads/android15-qpr2-release
+            refs/heads/android16-release
+            refs/heads/android14-release
+            refs/tags/android-14.0.0_r33
+            refs/heads/main
+          )
+          ok=0
+          for attempt in 1 2 3; do
+            for ref in "${refs[@]}"; do
+              url="${base}/${ref}/clang-${rev}.tar.gz"
+              echo "==> ${url}"
+              rm -f /tmp/clang.tar.gz
+              if ! curl -fL --retry 3 --retry-all-errors --retry-delay 5 \
+                   --connect-timeout 20 -o /tmp/clang.tar.gz "${url}"; then
+                continue
+              fi
+              if ! gzip -t /tmp/clang.tar.gz; then
+                echo "::warning::corrupt gzip from ${url}"
+                continue
+              fi
+              rm -rf clang-stock
+              mkdir -p clang-stock
+              if tar -xzf /tmp/clang.tar.gz -C clang-stock; then
+                ok=1
+                break
+              fi
+            done
+            [ "${ok}" = "1" ] && break
+            sleep 10
+          done
+          test "${ok}" = "1"
+          test -x clang-stock/bin/clang
+          clang-stock/bin/clang --version | head -n 2
+
+      - name: Verify clang
+        run: |
+          set -euxo pipefail
+          rev="$(python3 -c 'import json;print(json.load(open("bootwork/boot-meta.json"))["clang"])')"
+          clang-stock/bin/clang --version | grep -q "${rev#r}"
+
       - name: Prepare kernel config (stock boot config + fragments)
         env:
           FEAT_DROIDSPACES: ${{ steps.feat_droidspaces.outcome }}
@@ -413,6 +472,7 @@ jobs:
           FEAT_NOMOUNT: ${{ steps.feat_nomount.outcome }}
         run: |
           set -euxo pipefail
+          export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
           meta_localversion="$(python3 -c 'import json;print(json.load(open("bootwork/boot-meta.json"))["localversion"])')"
           meta_release="$(python3 -c 'import json;print(json.load(open("bootwork/boot-meta.json"))["release"])')"
           echo "KERNEL_RELEASE=${meta_release}" >> "${GITHUB_ENV}"
@@ -471,6 +531,7 @@ jobs:
       - name: Verify config and release string
         run: |
           set -euxo pipefail
+          export PATH="${GITHUB_WORKSPACE}/clang-stock/bin:${PATH}"
           cd ws/kernel
           grep -q '^CONFIG_KALLSYMS=y' .config
           grep -q '^CONFIG_KALLSYMS_ALL=y' .config
@@ -481,63 +542,6 @@ jobs:
           computed="$(make -s ARCH=arm64 LLVM=1 kernelrelease)"
           echo "kernelrelease: ${computed}"
           test "${computed}" = "${KERNEL_RELEASE}"
-
-      - name: Restore clang
-        id: clang-cache
-        uses: actions/cache@v5
-        with:
-          path: clang-stock
-          key: ${{ runner.os }}-clang-${{ steps.source.outputs.source_version }}-${{ hashFiles('bootwork/boot-meta.json') }}-v1
-
-      - name: Download clang (${{ steps.source.outputs.source_version }} boot toolchain)
-        if: steps.clang-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euxo pipefail
-          rev="$(python3 -c 'import json;print(json.load(open("bootwork/boot-meta.json"))["clang"])')"
-          test -n "${rev}" || { echo "::error::boot.img has no clang banner"; exit 1; }
-          base="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive"
-          refs=(
-            refs/heads/android15-release
-            refs/heads/android15-qpr1-release
-            refs/heads/android15-qpr2-release
-            refs/heads/android16-release
-            refs/heads/android14-release
-            refs/tags/android-14.0.0_r33
-            refs/heads/main
-          )
-          ok=0
-          for attempt in 1 2 3; do
-            for ref in "${refs[@]}"; do
-              url="${base}/${ref}/clang-${rev}.tar.gz"
-              echo "==> ${url}"
-              rm -f /tmp/clang.tar.gz
-              if ! curl -fL --retry 3 --retry-all-errors --retry-delay 5 \
-                   --connect-timeout 20 -o /tmp/clang.tar.gz "${url}"; then
-                continue
-              fi
-              if ! gzip -t /tmp/clang.tar.gz; then
-                echo "::warning::corrupt gzip from ${url}"
-                continue
-              fi
-              rm -rf clang-stock
-              mkdir -p clang-stock
-              if tar -xzf /tmp/clang.tar.gz -C clang-stock; then
-                ok=1
-                break
-              fi
-            done
-            [ "${ok}" = "1" ] && break
-            sleep 10
-          done
-          test "${ok}" = "1"
-          test -x clang-stock/bin/clang
-          clang-stock/bin/clang --version | head -n 2
-
-      - name: Verify clang
-        run: |
-          set -euxo pipefail
-          rev="$(python3 -c 'import json;print(json.load(open("bootwork/boot-meta.json"))["clang"])')"
-          clang-stock/bin/clang --version | grep -q "${rev#r}"
 
       - name: Install UAPI headers
         run: |
