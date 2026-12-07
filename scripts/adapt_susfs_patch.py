@@ -92,6 +92,22 @@ def rewrite(src: str) -> str:
     m = matches[0]
     src = src[: m.start()] + new_hunk + src[m.end() :]
 
+    # 5) fs/proc/task_mmu.c: show_map_vma() OPEN_REDIRECT block calls
+    #    __fold_filemap_fixup_entry(), a 16K "folding" helper that only exists
+    #    in newer GKI (6.6.143+).  6.6.30 handles 16K fixup VMAs by skipping
+    #    __VM_NO_COMPAT entries instead, so drop the fold call while keeping
+    #    VMA_PAD_START(vma) (defined in <linux/pgsize_migration.h>).
+    rep(
+        "@@ -404,9 +415,37 @@ show_map_vma(struct seq_file *m, struct vm_area_struct *vma)",
+        "@@ -404,9 +415,36 @@ show_map_vma(struct seq_file *m, struct vm_area_struct *vma)",
+        "task_mmu.c show_map_vma @@",
+    )
+    rep(
+        f"+{TAB * 4}__fold_filemap_fixup_entry(&((struct proc_maps_private *)m->private)->iter, &end);\n",
+        "",
+        "task_mmu.c fold_filemap call",
+    )
+
     return src
 
 
