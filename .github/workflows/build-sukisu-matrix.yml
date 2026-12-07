@@ -23,15 +23,23 @@ jobs:
           - version: "403"
             boot_url: "https://github.com/Dry-Earth/ace5PRO-Kernel-Autobuild/releases/download/boot-source/colorOS403boot.img"
             source_ref: "6bae970075977590e85bc23e5f6e2eebf924700b"
+            overlay_common: false
+            common_ref: ""
           - version: "408"
             boot_url: "https://github.com/Dry-Earth/ace5PRO-Kernel-Autobuild/releases/download/boot-source/colorOS408boot.img"
             source_ref: "6bae970075977590e85bc23e5f6e2eebf924700b"
+            overlay_common: false
+            common_ref: ""
           - version: "505"
             boot_url: "https://github.com/Dry-Earth/ace5PRO-Kernel-Autobuild/releases/download/boot-source/colorOS505boot.img"
             source_ref: "6bae970075977590e85bc23e5f6e2eebf924700b"
+            overlay_common: false
+            common_ref: ""
           - version: "861"
             boot_url: "https://github.com/Dry-Earth/ace5PRO-Kernel-Autobuild/releases/download/boot-source/colorOS861boot.img"
             source_ref: "45fb33e6c048097dcbe9c308b7ae825b467381c9"
+            overlay_common: true
+            common_ref: "775f14a7576b024e3e7f454891af4bd45960d2ae"
     uses: ./.github/workflows/build-sukisu-full.yml
     secrets: inherit
     with:
@@ -39,3 +47,5 @@ jobs:
       source_ref: ${{ matrix.source_ref }}
       profile: hummer-coloros15
       variant: sukisu-susfs-full-${{ matrix.version }}
+      overlay_common: ${{ matrix.overlay_common }}
+      common_ref: ${{ matrix.common_ref }}

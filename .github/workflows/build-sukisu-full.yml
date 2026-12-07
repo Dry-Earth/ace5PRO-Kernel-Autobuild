@@ -79,6 +79,14 @@ on:
         description: "发布 GitHub Release"
         type: boolean
         default: true
+      overlay_common:
+        description: "叠加 GKI common 层 crypto/fsverity（861 等需要多缓冲区哈希）"
+        type: boolean
+        default: false
+      common_ref:
+        description: "common 层 commit（overlay_common 时用）"
+        required: false
+        default: "775f14a7576b024e3e7f454891af4bd45960d2ae"
 
   workflow_call:
     inputs:
@@ -136,6 +144,12 @@ on:
       publish_release:
         type: boolean
         default: true
+      overlay_common:
+        type: boolean
+        default: false
+      common_ref:
+        type: string
+        default: "775f14a7576b024e3e7f454891af4bd45960d2ae"
 
 permissions:
   contents: write
@@ -174,6 +188,9 @@ env:
   NTSYNC_COMMIT: dc0f76bedd790b7738e5695509297ee71ca4a2c2
   NOMOUNT_REPO: maxsteeel/nomount
   NOMOUNT_COMMIT: dcd77d03e9912f397a586d7da81694d1628f170e
+  OVERLAY_COMMON: ${{ inputs.overlay_common }}
+  COMMON_REF: ${{ inputs.common_ref }}
+  COMMON_REPO: OnePlusOSS/android_kernel_common_oneplus_sm8750
 
 jobs:
   build:
@@ -294,6 +311,35 @@ jobs:
           test -d ws/kernel_platform/qcom/opensource/devicetree/qcom
           test -f ws/kernel_platform/kernel/kernel/oplus_cpu/Kconfig
           echo "vendor overlay ready"
+
+      - name: Overlay GKI common kernel (crypto + fsverity)
+        if: ${{ inputs.overlay_common }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euxo pipefail
+          rm -rf ws/common
+          git init -q ws/common
+          git -C ws/common remote add origin "https://github.com/${COMMON_REPO}.git"
+          git -C ws/common sparse-checkout init --cone
+          git -C ws/common sparse-checkout set \
+            crypto \
+            fs/verity \
+            include/crypto
+          git -C ws/common fetch -q --depth 1 --filter=blob:none --no-tags origin "${COMMON_REF}"
+          git -C ws/common checkout -q FETCH_HEAD
+
+          # 861 同步把 fs-verity/加密的「多缓冲区」实现带进了 msm-kernel，
+          # 但头文件声明没同步（struct shash_alg 仍是 RESERVE 空槽、
+          # fsverity_private.h 缺 FS_VERITY_MAX_PENDING_DATA_BLOCKS/mb_max_msgs）。
+          # 这里把 common 树的 crypto / fs/verity / 头文件覆盖过来，使其自洽。
+          cp -a ws/common/crypto/. ws/kernel_platform/kernel/crypto/
+          cp -a ws/common/fs/verity/. ws/kernel_platform/kernel/fs/verity/
+          cp -a ws/common/include/crypto/. ws/kernel_platform/kernel/include/crypto/
+
+          grep -q 'crypto_shash_finup_mb' ws/kernel_platform/kernel/include/crypto/hash.h
+          grep -q 'FS_VERITY_MAX_PENDING_DATA_BLOCKS' ws/kernel_platform/kernel/fs/verity/fsverity_private.h
+          echo "common overlay ready"
 
       - name: Verify source version matches boot.img
         run: |
