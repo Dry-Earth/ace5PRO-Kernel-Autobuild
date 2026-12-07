@@ -243,9 +243,31 @@ CONFIG_UNUSED_KSYMS_WHITELIST="abi_symbollist.raw"
 | APatch（另一变体） | `bmax121/APatch` + `bmax121/KernelPatch` | KernelPatch 预修补 boot.img |
 | 重打包工具 | `topjohnwu/Magisk` | `magiskboot` repack |
 | SYSVIPC KABI 修复 | `ravindu644/Droidspaces-OSS` | 6.6.7/8 KABI 修复补丁 |
-| cgroup / NTsync 补丁 | `Goldzxcbug/Droidspaces_Kernel_patch` | commit `dc0f76b` |
+| cgroup / NTsync / CVE 补丁 | `Goldzxcbug/Droidspaces_Kernel_patch` | commit `dc0f76b`，仅用 `cgroup_limits/` + `NTsync/` + `CVE-UserNS/` 三目录 |
 | NoMount | `maxsteeel/nomount` | commit `dcd77d0` |
 | Baseband-guard | `vc-teahouse/Baseband-guard` | commit `48d9fde`，可选 LSM（默认关） |
+
+## 关于 `Goldzxcbug/Droidspaces_Kernel_patch` 的采用范围
+
+该仓库（commit `dc0f76b`）我们**只采用其中三个目录**：
+
+- `cgroup_limits/fix_cgroup_limits_kabi_6.6.89.patch` —— cgroup limits KABI 补丁
+- `NTsync/ntsync_base.patch` + `NTsync/ntsync_compat_android15-6.6.patch` —— NTsync 驱动
+- `CVE-UserNS/cve-2026-43499-rtmutex-6.6.patch` —— rtmutex `waiter_task` 用户命名空间提权修复（`enable_cve_fix`，默认开）
+
+**不采用 `OKI/6.6/Kernel_6.6.patch`**（13 文件、80+ 行的“大杂烩”），原因：
+
+1. **违反「原厂基线、只补缺」原则**——其中多处是放宽/绕过内核既有保护，而非补缺：
+   - `fs/overlayfs/*`：把官方明确拒绝 case-insensitive 文件系统的检查改成强制 `userxattr/index=false/xino=off` 绕过，并删掉 `DCACHE_OP_HASH/COMPARE` 的 weird-dentry 检查。
+   - `kernel/module/main.c`：`info->sig_ok = true`，绕过模块签名校验。
+   - `kernel/module/version.c`：`check_version()` 版本不一致时由 `return 0` 改 `return 1`，绕过 vermagic 校验。
+   - `kernel/pid.c`：`find_task_by_vpid()` 找不到时 fallback 返回 `current`，改变内核 API 语义、掩盖调用方 bug。
+2. **与已集成功能重复/冲突**：
+   - `include/linux/sched.h` 的 SYSVIPC 用 `ANDROID_KABI_USE(1)` + `_ANDROID_KABI_REPLACE(2)(3)`，与已采用的 Droidspaces-OSS slot 6/7/8 补丁作用在同一段，会冲突。
+   - `struct net_ext`（`net_namespace.h/.c` + nf_tables 三文件）是另一条 nftables KABI 路线，与已有的 nftables 方案二选一。
+3. **粒度 / 可维护性**：6+ 个互不相关的功能点捆在一个补丁里，无法按需开关、单独回滚或定位。
+
+将来若确实需要其中某一项（如 cgroup `CGRP_ROOT_NOPREFIX` 前缀链接、`struct net_ext`），应从该补丁单独拆出、逐项评估后再纳入，而不是整包打。
 
 ## 目录
 
