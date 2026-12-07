@@ -183,6 +183,7 @@ scripts/inspect_boot.py                boot header + IKCONFIG 解析
 scripts/resolve_source.py              源码仓库/commit 解析
 scripts/prepare_config.py              stock config + fragment 合并
 scripts/adapt_susfs_patch.py           SUSFS 补丁适配 6.6.30
+scripts/verify_abi_config.py           ABI 硬守卫（页大小/页表级别/地址位宽）
 scripts/apply_*.py                     功能补丁
 scripts/try_patch.sh                   补丁应用/回滚
 modules/                               辅助模块 zip
