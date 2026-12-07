@@ -431,41 +431,6 @@ jobs:
               assert n == 1, f"{what}: pattern not found in {path}"
               open(path, "w", encoding="utf-8", errors="surrogateescape", newline="").write(new)
 
-          susfs = "ws/kernel_platform/kernel/fs/susfs.c"
-          sub_once(
-              susfs,
-              r"struct st_susfs_sus_type_hlist \{\n\tstruct hlist_node\s+node;\n\};",
-              "struct st_susfs_sus_type_hlist {\n"
-              "\tstruct hlist_node                       node;\n"
-              "\tu32                                     type_value;\n"
-              "};",
-              "sus type struct",
-          )
-          sub_once(
-              susfs,
-              r"\thash_add_rcu\(SUS_TYPE_HLIST, &new_entry->node, type_value\);",
-              "\tnew_entry->type_value = type_value;\n"
-              "\thash_add_rcu(SUS_TYPE_HLIST, &new_entry->node, type_value);",
-              "sus type store",
-          )
-          sub_once(
-              susfs,
-              r"bool susfs_is_sus_type_rcu\(u32 type_value\) \{\n"
-              r"\tstruct st_susfs_sus_type_hlist \*entry = NULL;\n\n"
-              r"\thash_for_each_possible_rcu\(SUS_TYPE_HLIST, entry, node, type_value\) \{\n"
-              r"\t\treturn true;\n\t\}\n\treturn false;\n\}",
-              "bool susfs_is_sus_type_rcu(u32 type_value)\n"
-              "{\n"
-              "\tstruct st_susfs_sus_type_hlist *entry = NULL;\n\n"
-              "\thash_for_each_possible_rcu(SUS_TYPE_HLIST, entry, node, type_value) {\n"
-              "\t\tif (entry->type_value == type_value)\n"
-              "\t\t\treturn true;\n"
-              "\t}\n"
-              "\treturn false;\n"
-              "}",
-              "sus type compare",
-          )
-
           hooks = "ws/kernel_platform/kernel/security/selinux/hooks.c"
           sub_once(
               hooks,
