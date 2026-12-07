@@ -281,6 +281,30 @@ jobs:
           test "$(git -C ws/kernel_platform/kernel rev-parse HEAD)" = "${SOURCE_REF}"
           echo "checked out ${SOURCE_REPO} @ ${SOURCE_REF}"
 
+      - name: Overlay GKI common kernel (full tree)
+        if: ${{ inputs.overlay_common }}
+        run: |
+          set -euxo pipefail
+          rm -rf ws/common
+          git init -q ws/common
+          git -C ws/common remote add origin "https://github.com/${COMMON_REPO}.git"
+          git -C ws/common fetch -q --depth 1 --no-tags origin "${COMMON_REF}"
+          git -C ws/common checkout -q FETCH_HEAD
+
+          # 861 是 6.6.66，msm-kernel 861 树不完整（Makefile 是 6.6.66 但子目录还是 6.6.30 旧代码）。
+          # 用 common 完整树覆盖通用部分，保留 msm-kernel 的 vendor 特有文件（vendor/、oplus 驱动、符号链接）。
+          rsync -a --exclude='.git' ws/common/ ws/kernel_platform/kernel/
+
+          grep -q 'crypto_shash_finup_mb' ws/kernel_platform/kernel/include/crypto/hash.h
+          grep -q 'FS_VERITY_MAX_PENDING_DATA_BLOCKS' ws/kernel_platform/kernel/fs/verity/fsverity_private.h
+
+          # 提交 overlay 作为基线，后续功能补丁失败时的 git checkout -- . 只回滚补丁、
+          # 不会回滚 common 叠加。
+          git -C ws/kernel_platform/kernel add -A
+          git -C ws/kernel_platform/kernel -c user.name=ci -c user.email=ci@localhost \
+            commit -qm "overlay GKI common ${COMMON_REF}"
+          echo "common overlay ready"
+
       - name: Overlay vendor kernel sources
         run: |
           set -euxo pipefail
@@ -635,26 +659,6 @@ jobs:
           set -euxo pipefail
           rev="$(python3 -c 'import json;print(json.load(open("bootwork/boot-meta.json"))["clang"])')"
           clang-stock/bin/clang --version | grep -q "${rev#r}"
-
-      - name: Overlay GKI common kernel (full tree)
-        if: ${{ inputs.overlay_common }}
-        run: |
-          set -euxo pipefail
-          rm -rf ws/common
-          git init -q ws/common
-          git -C ws/common remote add origin "https://github.com/${COMMON_REPO}.git"
-          git -C ws/common fetch -q --depth 1 --no-tags origin "${COMMON_REF}"
-          git -C ws/common checkout -q FETCH_HEAD
-
-          # 861 是 6.6.66，但 msm-kernel 861 树不完整：Makefile 已是 6.6.66，
-          # 而 fs/erofs、drivers/md、drivers/mmc、crypto、fs/verity、include/trace/hooks
-          # 等仍引用 common 6.6.66 的符号/字段但没同步。用 common 完整树覆盖通用部分，
-          # 保留 msm-kernel 的 vendor 特有文件（vendor/、oplus 驱动、符号链接）。
-          rsync -a --exclude='.git' ws/common/ ws/kernel_platform/kernel/
-
-          grep -q 'crypto_shash_finup_mb' ws/kernel_platform/kernel/include/crypto/hash.h
-          grep -q 'FS_VERITY_MAX_PENDING_DATA_BLOCKS' ws/kernel_platform/kernel/fs/verity/fsverity_private.h
-          echo "common overlay ready"
 
       - name: Prepare kernel config (stock boot config + SukiSU/SUSFS + fragments)
         env:
