@@ -72,7 +72,25 @@ jobs:
         run: df -h /
 
       - name: Upload to boot-source release
-        run: |
-          gh release upload boot-source "${{ matrix.out }}" "${{ matrix.out }}.sha256" --clobber
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          for f in "${{ matrix.out }}" "${{ matrix.out }}.sha256"; do
+            name="$(basename "$f")"
+            old_id=$(curl -sS -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+              "https://api.github.com/repos/Dry-Earth/ace5PRO-Kernel-Autobuild/releases/471801594/assets" \
+              | jq -r --arg n "$name" '.[] | select(.name==$n) | .id' | head -1)
+            if [ -n "$old_id" ] && [ "$old_id" != "null" ]; then
+              curl -sS -o /dev/null -X DELETE -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+                "https://api.github.com/repos/Dry-Earth/ace5PRO-Kernel-Autobuild/releases/assets/${old_id}"
+              echo "deleted old asset ${name} (id=${old_id})"
+            fi
+            code=$(curl -sS -o /tmp/up.json -w '%{http_code}' -L -X POST \
+              -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary @"$f" \
+              "https://uploads.github.com/repos/Dry-Earth/ace5PRO-Kernel-Autobuild/releases/471801594/assets?name=${name}")
+            echo "upload ${name}: HTTP ${code}"
+            head -c 200 /tmp/up.json; echo
+            [ "$code" = "201" ] || { echo "::error::upload ${name} failed (HTTP ${code})"; exit 1; }
+          done
