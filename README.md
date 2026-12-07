@@ -178,7 +178,7 @@ boot 资产由 `.github/workflows/collect-boot.yml` 从一加官方 CDN 采集�
 
 ## 功能与“尽力而为”
 
-功能补丁来自上游项目，目标是 6.6.144 的 LineageOS 树时最稳。换到 ColorOS 的 6.6.30 树时，补丁不一定 100% 适配，因此工作流采用**尽力而为**：
+功能补丁来自上游项目，目标是 android15-6.6 上游树时最稳。换到 ColorOS 的 6.6.30 / 6.6.66 树时，补丁不一定 100% 适配，因此工作流采用**尽力而为**：
 
 - 每个补丁先 `--dry-run`，失败就回滚该补丁并把对应功能标记为 `false`
 - 配置片段只为成功应用的补丁启用
@@ -190,10 +190,9 @@ boot 资产由 `.github/workflows/collect-boot.yml` 从一加官方 CDN 采集�
 
 SukiSU 变体额外叠加了：
 
-- **SUSFS v2.4.0**：来自 `simonpunk/susfs4ksu` 的 `gki-android15-6.6` 分支（commit `30b9dc77`）。上游补丁基于 6.6.143，与本仓库的 6.6.30 树有差异，`scripts/adapt_susfs_patch.py` 会在应用前做适配：
-  - 去掉 6.6.30 不存在的 `<trace/hooks/fs.h>`、`<linux/dma-buf.h>`、`<linux/zswap.h>` 三个 include 上下文；
-  - 重写 `fs/proc/task_mmu.c` `show_smaps_rollup()` 的 "Case 4" hunk（6.6.30 无花括号形式）；
-  - 删除 `show_map_vma()` 里 6.6.30 没有的 `__fold_filemap_fixup_entry()`（16K folding 是 6.6.143+ 才有的 helper，6.6.30 用 `__VM_NO_COMPAT` 跳过 + `VMA_PAD_START` 填充）；
+- **SUSFS v2.4.0**：来自 `simonpunk/susfs4ksu` 的 `gki-android15-6.6` 分支（commit `30b9dc77`）。上游补丁基于 android15-6.6（6.6.143），与本仓库的 ColorOS 树有差异，`scripts/adapt_susfs_patch.py` 会按内核版本在应用前做适配：
+  - **6.6.30（403/408/505，msm-kernel）**：去掉不存在的 `<trace/hooks/fs.h>`、`<linux/dma-buf.h>`、`<linux/zswap.h>` 三个 include 上下文；重写 `show_smaps_rollup()` 的 "Case 4" hunk（无花括号形式）；删除 `show_map_vma()` 里不存在的 `__fold_filemap_fixup_entry()`（16K folding 是 6.6.143+ 才有的 helper，6.6.30 用 `__VM_NO_COMPAT` 跳过 + `VMA_PAD_START` 填充）。
+  - **6.6.66（861，GKI common 叠加）**：common 层已含上述 vendor hooks / 16K 助手，只需去掉 `<linux/dma-buf.h>` 一处 include 上下文。
   - 保留 `handle_selinux_setprocattr` 的 EINVAL 兜底，避免 isolated_app/WebView 的 setcon 被 SUSFS 拦截导致白屏。
 - **KPM**：`CONFIG_KPM=y`（SukiSU 内核补丁模块机制，会强制 `KALLSYMS_ALL`）。
 
@@ -229,7 +228,7 @@ CONFIG_UNUSED_KSYMS_WHITELIST="abi_symbollist.raw"
 - 只编译 `Image`，不编译 vendor 模块；刷入后 vendor_dlkm 仍是原厂
 - 不做 SuperKey 预置，APatch 走管理器签名验证模式
 - APatch 变体不启用 SUSFS；SUSFS 与 KPM 只在 SukiSU 变体（`build-sukisu-full.yml`）中启用
-- 861（`45fb33e6`）单独编 msm-kernel 会因缺 common 层的 fs-verity 多缓冲区哈希 API 失败，需先叠加 `android_kernel_common_oneplus_sm8750`（`oneplus/sm8750_v_15.0.0_oneplus_ace5_pro`）
+- 861（`45fb33e6`，内核 6.6.66）单独编 msm-kernel 会因缺 common 层的 fs-verity 多缓冲区哈希 API 失败，需先叠加 `android_kernel_common_oneplus_sm8750`（`oneplus/sm8750_v_15.0.0_oneplus_ace5_pro`）；403/408/505 为 6.6.30
 
 ## 参考与上游
 
@@ -259,7 +258,7 @@ config/                                内核配置片段
 scripts/inspect_boot.py                boot header + IKCONFIG 解析
 scripts/resolve_source.py              源码仓库/commit 解析
 scripts/prepare_config.py              stock config + fragment 合并
-scripts/adapt_susfs_patch.py           SUSFS 补丁适配 6.6.30
+scripts/adapt_susfs_patch.py           SUSFS 补丁按版本适配（6.6.30 / 6.6.66）
 scripts/verify_abi_config.py           config 双守卫（ABI 硬约束 + 白名单漂移对照）
 scripts/apply_*.py                     功能补丁
 scripts/try_patch.sh                   补丁应用/回滚
