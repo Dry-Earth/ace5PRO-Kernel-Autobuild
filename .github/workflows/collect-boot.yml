@@ -8,17 +8,27 @@ name: Collect official boot images (PKR110)
 
 on:
   workflow_dispatch:
+    inputs:
+      versions:
+        description: "要采集的版本（逗号分隔，如 408 或 408,505,861）"
+        required: false
+        default: "408,505,861"
 
 permissions:
   contents: write
 
 jobs:
   collect:
+    if: contains(inputs.versions, matrix.version)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
+          - version: "408"
+            out: "colorOS408boot.img"
+            kind: ota
+            url: "https://gauss-componentotacostmanual-cn.allawnfs.com/remove-71bbb3c1a1877c9071e7c06e1397bca1/component-ota/24/12/24/ce67471dc92449289a39f18f6579d8d9.zip"
           - version: "505"
             out: "colorOS505boot.img"
             kind: ota
