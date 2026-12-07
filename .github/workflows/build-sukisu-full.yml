@@ -499,6 +499,8 @@ jobs:
         id: feat_susfs
         if: ${{ inputs.enable_susfs }}
         continue-on-error: true
+        env:
+          SOURCE_VERSION: ${{ steps.source.outputs.source_version }}
         run: |
           set -euxo pipefail
           git init -q ws/susfs
@@ -515,8 +517,9 @@ jobs:
              ws/kernel_platform/kernel/include/linux/
           python3 scripts/adapt_susfs_patch.py \
             ws/susfs/kernel_patches/50_add_susfs_in_gki-android15-6.6.patch \
-            /tmp/susfs-630.patch
-          bash scripts/try_patch.sh ws/kernel_platform/kernel /tmp/susfs-630.patch susfs
+            /tmp/susfs-adapted.patch \
+            --kernel-version "${SOURCE_VERSION}"
+          bash scripts/try_patch.sh ws/kernel_platform/kernel /tmp/susfs-adapted.patch susfs
 
           # SUSFS setprocattr 修复：普通 app/WebView 的 setcon 不能被 SUSFS 拦截，
           # 否则 isolated_app 渲染器 (uid 9900x) 得到 -EINVAL，模块 WebUI 白屏。
