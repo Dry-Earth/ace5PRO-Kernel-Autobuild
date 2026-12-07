@@ -1,0 +1,135 @@
+# ace5PRO Kernel Autobuild
+
+从任意 Android `boot.img` 出发，自动提取内核配置与版本，匹配公开内核源码，重新编译全开内核，重打包并预修补 APatch。
+
+这个仓库不是“只靠 boot.img 就能编译”的魔法工具。`boot.img` 提供的是**怎么编**（完整 `.config`、内核 release、clang 版本、boot header），不提供**源码在哪**。所以每个设备/ROM 需要一份 `profiles/<name>.json` 来说明源码仓库和可用的 commit。
+
+## 工作流做什么
+
+```text
+boot.img
+  ├─ 解析 boot header（v3/v4）
+  ├─ 取出裸 kernel
+  ├─ 提取 IKCONFIG → stock.config
+  ├─ 解析 Linux version / localversion / g<sha> / clang banner
+  ↓
+profiles/<device>.json
+  ├─ 源码仓库
+  ├─ 固定 commit（推荐）
+  ├─ 或 boot 内嵌 g<sha>（公开仓库可查到时）
+  └─ 或自动扫描分支历史匹配 Makefile 版本
+  ↓
+检出源码 → 校验 Makefile 版本 → 应用功能补丁
+  ↓
+stock.config + 功能片段 → olddefconfig
+  ↓
+make Image → magiskboot repack → KernelPatch 预修补
+  ↓
+GitHub Release
+```
+
+## 使用方法
+
+### 方式一：给 boot.img 直链（最简单）
+
+把 `boot.img` 传到任意可直链的位置，然后手动触发：
+
+```text
+Actions → Build boot-driven kernel (APatch) → Run workflow
+boot_url: https://.../colorOS403boot.img
+profile:  hummer-coloros15
+variant:  full
+```
+
+`workflow_dispatch` 不支持直接上传文件，所以“上传”实际上是：
+
+1. 新建/复用一个 GitHub Release，把 `boot.img` 作为资产上传，然后填资产的 `browser_download_url`；或
+2. 传到自己的对象存储 / 网盘直链；或
+3. 把 `boot.img` 提交进仓库（96 MiB，接近 GitHub 单文件上限，不推荐）。
+
+### 方式二：本地有文件
+
+```bash
+gh release create boot-source --repo <owner>/<repo>
+gh release upload boot-source ./colorOS403boot.img --repo <owner>/<repo>
+```
+
+然后把 Release 资产 URL 填进 `boot_url`。
+
+## Profile
+
+`profiles/hummer-coloros15.json`：
+
+```json
+{
+  "device": "hummer",
+  "rom": "ColorOS 15",
+  "source": {
+    "repo": "OnePlusOSS/android_kernel_oneplus_sm8750",
+    "branch": "oneplus/sm8750_v_15.0.0_oneplus_ace5_pro",
+    "pinned_ref": "6bae970075977590e85bc23e5f6e2eebf924700b",
+    "auto_match": true,
+    "use_boot_commit": true,
+    "branch_filter": ["ace5_pro"]
+  }
+}
+```
+
+源码解析顺序：
+
+1. 工作流输入 `source_ref`（手动指定，优先级最高）
+2. boot 里的 `g<sha>`，如果在 `source.repo` 中查得到
+3. `source.pinned_ref`（推荐，稳定可复现）
+4. `source.auto_match`：扫描 `branch_filter` 匹配的分支，找 Makefile 版本与 boot 一致的最近 commit
+
+对 OnePlus 这类厂商树，boot 里的 `g<sha>` 往往是高通内部 commit，公开仓库查不到；此时会落到 `pinned_ref`。
+
+## 功能与“尽力而为”
+
+功能补丁来自上游项目，目标是 6.6.144 的 LineageOS 树时最稳。换到 ColorOS 的 6.6.30 树时，补丁不一定 100% 适配，因此工作流采用**尽力而为**：
+
+- 每个补丁先 `--dry-run`，失败就回滚该补丁并把对应功能标记为 `false`
+- 配置片段只为成功应用的补丁启用
+- `build-info.txt` 会记录每个功能的实际状态
+
+这意味着 PoC 构建可能不是“全开”，但能先保证编出一个可开机的内核，再逐个修补丁。
+
+## 关于模块 ABI
+
+stock ColorOS 配置：
+
+```text
+CONFIG_MODVERSIONS=y
+CONFIG_TRIM_UNUSED_KSYMS=y
+CONFIG_UNUSED_KSYMS_WHITELIST="abi_symbollist.raw"
+```
+
+`abi_symbollist.raw` 是厂商私有构建输入，公开源码里没有。本仓库的处理：
+
+- 关闭 `CONFIG_TRIM_UNUSED_KSYMS`，保留所有导出符号，避免 vendor_dlkm 模块缺符号
+- 保留 `CONFIG_MODVERSIONS=y`，模块 CRC 仍按源码校验
+- 强制 `CONFIG_LOCALVERSION` 与 stock release 完全一致，并关闭 `LOCALVERSION_AUTO`，避免 vermagic 不匹配
+
+仍然存在风险：如果公开源码与厂商内部 commit 有结构体/符号差异，个别 vendor 模块可能 CRC 不匹配。只能通过真机验证。
+
+## 已知限制
+
+- 只支持未压缩 kernel 的 boot.img（ARM64 GKI 常见布局）；压缩 kernel 需要先 `magiskboot decompress`
+- 只处理 `boot.img`，不处理 `vendor_boot.img` / `init_boot.img`
+- 只编译 `Image`，不编译 vendor 模块；刷入后 vendor_dlkm 仍是原厂
+- 不做 SuperKey 预置，APatch 走管理器签名验证模式
+- 不启用 SUSFS（APatch 不需要）
+
+## 目录
+
+```text
+.github/workflows/build.yml      主工作流
+profiles/                        设备/ROM 档案
+config/                          内核配置片段
+scripts/inspect_boot.py          boot header + IKCONFIG 解析
+scripts/resolve_source.py        源码仓库/commit 解析
+scripts/prepare_config.py        stock config + fragment 合并
+scripts/apply_*.py               功能补丁
+scripts/try_patch.sh             补丁应用/回滚
+modules/                         辅助模块 zip
+```

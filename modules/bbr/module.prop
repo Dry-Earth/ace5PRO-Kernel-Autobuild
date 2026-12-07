@@ -1,0 +1,6 @@
+id=hummer-bbr
+name=BBR Enable + Tuning
+version=1.0
+versionCode=1
+author=hummer-kernel
+description=Switch TCP congestion control to BBR with fq qdisc, TCP Fast Open and MTU probing. Configurable via /data/adb/bbr.conf.

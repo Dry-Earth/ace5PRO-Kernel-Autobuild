@@ -1,0 +1,225 @@
+#!/system/bin/sh
+# LogBox - view / export / clean kernel and Android problem logs.
+# Runs as root (KernelSU manager WebUI, Termux su, or adb root).
+set -u
+
+MODDIR=/data/adb/modules/logbox
+BUSYBOX=/data/adb/ksu/bin/busybox
+BASE=/data/adb/logbox
+EXPORT=/sdcard/Download/LogBox
+BACKUP=$BASE/backups
+TS=$(date +%Y%m%d-%H%M%S)
+
+usage() {
+    cat <<'EOF'
+LogBox v1.0
+
+用法:
+  logctl status                 总览：内核、uptime、taint、日志大小
+  logctl errors [--kernel|--app|--all]
+                                只看错误/崩溃/警告
+  logctl list                   列出各类日志和大小
+  logctl export [--all|--kernel|--app]
+                                导出到 /sdcard/Download/LogBox/<时间>/
+  logctl clean [--all|--kernel|--app] --yes
+                                先备份，再清理日志
+  logctl help                   显示本帮助
+
+说明:
+  - 所有命令需要 root。
+  - clean 必须先加 --yes；会先备份到 /data/adb/logbox/backups/。
+  - 导出的目录和 tar.gz 都在 /sdcard/Download/LogBox/ 下。
+EOF
+}
+
+need_root() {
+    [ "$(id -u)" = "0" ] || {
+        echo "错误: 需要 root。请用 KernelSU WebUI、Termux 的 su 或 adb root 运行。" >&2
+        exit 1
+    }
+}
+
+ensure_dirs() {
+    mkdir -p "$BASE" "$BACKUP" 2>/dev/null
+    if mkdir -p "$EXPORT" 2>/dev/null && : > "$EXPORT/.logbox_write_test" 2>/dev/null; then
+        rm -f "$EXPORT/.logbox_write_test"
+    else
+        EXPORT="$BASE/exports"
+        mkdir -p "$EXPORT" 2>/dev/null
+    fi
+}
+
+collect_kernel() {
+    d=$1
+    mkdir -p "$d"
+    uname -a > "$d/uname.txt" 2>&1
+    cat /proc/version > "$d/proc-version.txt" 2>&1
+    uptime > "$d/uptime.txt" 2>&1
+    cat /proc/sys/kernel/tainted > "$d/taint.txt" 2>&1
+    getprop > "$d/props.txt" 2>&1
+    cat /proc/cmdline > "$d/cmdline.txt" 2>&1
+    cat /proc/modules > "$d/modules.txt" 2>&1
+    zcat /proc/config.gz > "$d/kernel.config" 2>/dev/null
+    dmesg > "$d/dmesg.txt" 2>&1
+    [ -e /proc/last_kmsg ] && cat /proc/last_kmsg > "$d/last_kmsg.txt" 2>&1
+    [ -d /sys/fs/pstore ] && cp -rf /sys/fs/pstore "$d/pstore" 2>/dev/null
+}
+
+collect_app() {
+    d=$1
+    mkdir -p "$d"
+    logcat -b all -d > "$d/logcat-all.txt" 2>&1
+    for b in crash system events main kernel; do
+        logcat -b "$b" -d > "$d/logcat-$b.txt" 2>&1
+    done
+    [ -d /data/tombstones ] && cp -rf /data/tombstones "$d/tombstones" 2>/dev/null
+    [ -d /data/anr ] && cp -rf /data/anr "$d/anr" 2>/dev/null
+    [ -d /data/system/dropbox ] && cp -rf /data/system/dropbox "$d/dropbox" 2>/dev/null
+    [ -d /data/adb/ksu/log ] && cp -rf /data/adb/ksu/log "$d/ksu-log" 2>/dev/null
+    [ -d /data/vendor/ramdump ] && cp -rf /data/vendor/ramdump "$d/vendor-ramdump" 2>/dev/null
+    [ -d /data/vendor/ssrdump ] && cp -rf /data/vendor/ssrdump "$d/vendor-ssrdump" 2>/dev/null
+}
+
+count_files() {
+    [ -d "$1" ] && find "$1" -type f 2>/dev/null | wc -l | tr -d ' ' || echo 0
+}
+
+dir_size() {
+    [ -e "$1" ] && du -sh "$1" 2>/dev/null | cut -f1 || echo "-"
+}
+
+status_cmd() {
+    echo "===== LogBox 状态 ====="
+    uname -a
+    echo
+    uptime
+    echo "taint: $(cat /proc/sys/kernel/tainted 2>/dev/null)"
+    echo "bootreason: $(getprop ro.boot.bootreason 2>/dev/null)"
+    echo
+    echo "内核日志: $(dmesg 2>/dev/null | wc -c | tr -d ' ') bytes"
+    echo "logcat:"
+    logcat -b all -g 2>/dev/null | head -8
+    echo "tombstones: $(count_files /data/tombstones) files, $(dir_size /data/tombstones)"
+    echo "anr:        $(count_files /data/anr) files, $(dir_size /data/anr)"
+    echo "dropbox:    $(count_files /data/system/dropbox) files, $(dir_size /data/system/dropbox)"
+    echo "pstore:     $(count_files /sys/fs/pstore) files, $(dir_size /sys/fs/pstore)"
+    echo "ksu log:    $(dir_size /data/adb/ksu/log)"
+    echo "导出目录:   $EXPORT"
+}
+
+errors_cmd() {
+    mode=${1:---all}
+    if [ "$mode" = "--kernel" ] || [ "$mode" = "--all" ]; then
+        echo "===== 内核错误 / 警告 ====="
+        dmesg 2>/dev/null | grep -E '(^|[^[:alnum:]_])(BUG:|Oops:|Internal error:|Kernel panic|WARNING:|Call trace|hung task|RCU stall|soft lockup|Unable to handle|general protection|invalid opcode|disagrees about version|invalid module format|Unknown symbol|watchdog: BUG)' | tail -n 150
+        echo
+    fi
+    if [ "$mode" = "--app" ] || [ "$mode" = "--all" ]; then
+        echo "===== crash buffer ====="
+        logcat -b crash -d 2>/dev/null | tail -n 120
+        echo
+        echo "===== FATAL / ANR / Watchdog ====="
+        logcat -b system -d 2>/dev/null | grep -iE 'FATAL EXCEPTION|ANR in |am_crash|am_anr|Watchdog' | tail -n 120
+        echo
+        echo "===== tombstones / ANR / dropbox ====="
+        ls -lt /data/tombstones 2>/dev/null | head -10
+        ls -lt /data/anr 2>/dev/null | head -10
+        ls -lt /data/system/dropbox 2>/dev/null | head -10
+        echo
+    fi
+}
+
+list_cmd() {
+    echo "===== 日志清单 ====="
+    echo "dmesg: $(dmesg 2>/dev/null | wc -c | tr -d ' ') bytes"
+    echo
+    logcat -b all -g 2>/dev/null | head -8
+    echo
+    echo "tombstones: $(count_files /data/tombstones) files, $(dir_size /data/tombstones)"
+    echo "anr:        $(count_files /data/anr) files, $(dir_size /data/anr)"
+    echo "dropbox:    $(count_files /data/system/dropbox) files, $(dir_size /data/system/dropbox)"
+    echo "pstore:     $(count_files /sys/fs/pstore) files, $(dir_size /sys/fs/pstore)"
+    echo "ksu log:    $(dir_size /data/adb/ksu/log)"
+    echo "ramdump:    $(dir_size /data/vendor/ramdump)"
+    echo "ssrdump:    $(dir_size /data/vendor/ssrdump)"
+    echo "导出目录:   $EXPORT"
+}
+
+export_cmd() {
+    mode=${1:---all}
+    ensure_dirs
+    out="$EXPORT/$TS"
+    mkdir -p "$out"
+    if [ "$mode" = "--kernel" ] || [ "$mode" = "--all" ]; then
+        collect_kernel "$out/kernel"
+    fi
+    if [ "$mode" = "--app" ] || [ "$mode" = "--all" ]; then
+        collect_app "$out/app"
+    fi
+    cat > "$out/README.txt" <<EOF
+LogBox export
+time: $(date)
+mode: $mode
+device: $(getprop ro.product.model) / $(getprop ro.product.device)
+kernel: $(uname -r)
+EOF
+    if [ -x "$BUSYBOX" ]; then
+        "$BUSYBOX" tar -czf "$EXPORT/logbox-$TS.tar.gz" -C "$out" . 2>/dev/null
+    else
+        tar -czf "$EXPORT/logbox-$TS.tar.gz" -C "$out" . 2>/dev/null
+    fi
+    echo "导出完成:"
+    echo "  目录: $out"
+    [ -f "$EXPORT/logbox-$TS.tar.gz" ] && echo "  压缩包: $EXPORT/logbox-$TS.tar.gz"
+}
+
+clean_cmd() {
+    mode=${1:---all}
+    shift 2>/dev/null || true
+    yes=0
+    for arg in "$@"; do
+        [ "$arg" = "--yes" ] && yes=1
+    done
+    if [ "$yes" != "1" ]; then
+        echo "拒绝执行: 清理会删除日志，请加 --yes。" >&2
+        echo "例如: logctl clean --all --yes" >&2
+        exit 2
+    fi
+
+    ensure_dirs
+    backup="$BACKUP/clean-$TS"
+    mkdir -p "$backup"
+    collect_kernel "$backup/kernel"
+    collect_app "$backup/app"
+    echo "清理前备份: $backup"
+
+    if [ "$mode" = "--kernel" ] || [ "$mode" = "--all" ]; then
+        dmesg -C 2>/dev/null
+        echo "已清空内核 dmesg"
+    fi
+    if [ "$mode" = "--app" ] || [ "$mode" = "--all" ]; then
+        logcat -b all -c 2>/dev/null
+        rm -f /data/tombstones/* 2>/dev/null
+        rm -f /data/anr/* 2>/dev/null
+        rm -f /data/system/dropbox/* 2>/dev/null
+        for f in /data/adb/ksu/log/*.log /data/adb/ksu/log/*.old.log /data/adb/ksu/zygisk/monitor.log; do
+            [ -f "$f" ] && : > "$f"
+        done
+        echo "已清空 logcat / tombstones / ANR / dropbox / KSU 日志"
+    fi
+    echo "完成。备份在: $backup"
+}
+
+[ $# -gt 0 ] || { usage; exit 0; }
+cmd=$1
+shift
+
+case "$cmd" in
+    status) need_root; ensure_dirs; status_cmd ;;
+    errors) need_root; errors_cmd "${1:---all}" ;;
+    list)   need_root; ensure_dirs; list_cmd ;;
+    export) need_root; export_cmd "${1:---all}" ;;
+    clean)  need_root; clean_cmd "$@" ;;
+    help|-h|--help) usage ;;
+    *) echo "未知命令: $cmd" >&2; usage; exit 1 ;;
+esac

@@ -1,0 +1,6 @@
+id=hummer-ntsync-perm
+name=NTsync Permission Fix
+version=1.0
+versionCode=1
+author=hummer-kernel
+description=Fix /dev/ntsync SELinux label and allow Termux / Winlator / Wine (untrusted_app) to use it.

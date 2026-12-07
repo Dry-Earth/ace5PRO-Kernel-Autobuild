@@ -1,0 +1,20 @@
+{
+  "device": "hummer",
+  "device_name": "OnePlus Ace 5 Pro (PKR110)",
+  "rom": "ColorOS 15",
+  "boot": {
+    "expected_version": "6.6.30",
+    "expected_page_size": 4096
+  },
+  "source": {
+    "repo": "OnePlusOSS/android_kernel_oneplus_sm8750",
+    "branch": "oneplus/sm8750_v_15.0.0_oneplus_ace5_pro",
+    "pinned_ref": "6bae970075977590e85bc23e5f6e2eebf924700b",
+    "pinned_note": "Synchronize code for OnePlus PKR110_15.0.0.408(CN01); Makefile 6.6.30",
+    "auto_match": true,
+    "use_boot_commit": true,
+    "branch_filter": [
+      "ace5_pro"
+    ]
+  }
+}

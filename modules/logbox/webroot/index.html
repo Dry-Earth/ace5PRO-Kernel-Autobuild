@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>LogBox</title>
+<style>
+  :root { color-scheme: light dark; --bg:#101418; --card:#1a2027; --fg:#e8edf2; --muted:#9aa7b4; --accent:#6ea8fe; --danger:#ff6b6b; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:16px; padding-bottom:32px; background:var(--bg); color:var(--fg); font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:12px; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:12px; }
+  button { border:0; border-radius:10px; padding:12px 10px; font-size:14px; font-weight:600; color:var(--fg); background:var(--card); }
+  button:active { transform:scale(.98); }
+  button.primary { background:#24364d; color:#cfe2ff; }
+  button.danger { background:#3a2024; color:#ffc9c9; }
+  pre { margin:0; padding:12px; border-radius:10px; background:#0b0f13; color:#cdd9e5; font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; white-space:pre-wrap; word-break:break-word; max-height:55vh; overflow:auto; }
+  .row { display:flex; gap:8px; align-items:center; justify-content:space-between; margin:8px 0; }
+  .hint { color:var(--muted); font-size:12px; }
+  .spinner { color:var(--accent); font-size:12px; }
+</style>
+</head>
+<body>
+  <h1>LogBox</h1>
+  <div class="sub">内核 / 崩溃 / ANR / tombstone / dropbox / KSU 日志</div>
+
+  <div class="grid">
+    <button class="primary" data-cmd="/data/adb/modules/logbox/bin/logctl status">状态</button>
+    <button class="primary" data-cmd="/data/adb/modules/logbox/bin/logctl errors --all">错误 / 崩溃</button>
+    <button data-cmd="/data/adb/modules/logbox/bin/logctl list">日志清单</button>
+    <button data-cmd="/data/adb/modules/logbox/bin/logctl export --all">导出</button>
+    <button class="danger" id="clean" data-cmd="/data/adb/modules/logbox/bin/logctl clean --all --yes">清理（先备份）</button>
+    <button data-cmd="/data/adb/modules/logbox/bin/logctl help">帮助</button>
+  </div>
+
+  <div class="row">
+    <span class="hint">导出位置：/sdcard/Download/LogBox/</span>
+    <span class="spinner" id="busy"></span>
+  </div>
+
+  <pre id="out">正在读取状态...</pre>
+
+<script>
+let seq = 0;
+
+function execCmd(cmd) {
+  return new Promise((resolve) => {
+    const cb = '_logbox_cb_' + Date.now() + '_' + (seq++);
+    const done = (errno, stdout, stderr) => {
+      delete window[cb];
+      resolve({ errno: errno, stdout: stdout || '', stderr: stderr || '' });
+    };
+    window[cb] = done;
+    try {
+      if (typeof ksu !== 'undefined' && ksu.exec) {
+        ksu.exec(cmd, '{}', cb);
+      } else {
+        done(1, '', 'ksu.exec 不可用。请在 Termux/ADB 中运行 logctl。');
+      }
+    } catch (e) {
+      done(1, '', String(e));
+    }
+  });
+}
+
+const out = document.getElementById('out');
+const busy = document.getElementById('busy');
+
+async function run(cmd) {
+  busy.textContent = '执行中...';
+  out.textContent = '> ' + cmd + '\n\n';
+  const r = await execCmd(cmd);
+  out.textContent += r.stdout;
+  if (r.stderr) out.textContent += (r.stdout ? '\n' : '') + '[stderr]\n' + r.stderr;
+  if (r.errno) out.textContent += '\n[exit ' + r.errno + ']';
+  busy.textContent = '';
+  out.scrollTop = out.scrollHeight;
+}
+
+document.querySelectorAll('button[data-cmd]').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    if (btn.id === 'clean') {
+      if (!confirm('清理会删除 tombstones / ANR / dropbox / logcat，并先备份。继续？')) return;
+    }
+    await run(btn.dataset.cmd);
+  });
+});
+
+run('/data/adb/modules/logbox/bin/logctl status');
+</script>
+</body>
+</html>

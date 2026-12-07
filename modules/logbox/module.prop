@@ -1,0 +1,6 @@
+id=logbox
+name=LogBox
+version=1.0
+versionCode=1
+author=Dry-Earth
+description=查看内核、崩溃、ANR、tombstone、dropbox、KSU 日志；支持导出和清理。
