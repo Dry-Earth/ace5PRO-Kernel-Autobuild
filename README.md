@@ -217,7 +217,7 @@ CONFIG_UNUSED_KSYMS_WHITELIST="abi_symbollist.raw"
 构建时会跑 `scripts/verify_abi_config.py` 做双守卫：
 
 1. ABI 硬守卫：页大小 / 页表级别 / 物理·虚拟地址位宽必须与 stock 一致（改了必崩）。
-2. config 白名单对照：除白名单（KSU/SUSFS/KPM/NoMount/NTsync/nftables/usb-serial/SYSVIPC/NTFS/BBR 等功能组 + 关闭 debug 的级联）外，任何相对 stock.config 的差异都判失败，捕获非预期漂移。
+2. config 白名单对照：除白名单（KSU/SUSFS/KPM/NoMount/NTsync/nftables/usb-serial/SYSVIPC/NTFS/BBR/BBG 等功能组 + 关闭 debug 的级联）外，任何相对 stock.config 的差异都判失败，捕获非预期漂移。
 
 仍然存在风险：如果公开源码与厂商内部 commit 有结构体/符号差异，个别 vendor 模块可能 CRC 不匹配。只能通过真机验证。
 
