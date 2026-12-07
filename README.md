@@ -1,6 +1,6 @@
 # ace5PRO Kernel Autobuild
 
-从任意 Android `boot.img` 出发，自动提取内核配置与版本，匹配公开内核源码，重新编译全开内核，重打包并预修补 APatch。
+从任意 Android `boot.img` 出发，自动提取内核配置与版本，匹配公开内核源码，重新编译全开内核，重打包并预修补 APatch，或内置 SukiSU-Nova（KernelSU 驱动）+ SUSFS + KPM 作为默认 root 方案。
 
 这个仓库不是“只靠 boot.img 就能编译”的魔法工具。`boot.img` 提供的是**怎么编**（完整 `.config`、内核 release、clang 版本、boot header），不提供**源码在哪**。所以每个设备/ROM 需要一份 `profiles/<name>.json` 来说明源码仓库和可用的 commit。
 
@@ -23,10 +23,17 @@ profiles/<device>.json
   ↓
 stock.config + 功能片段 → olddefconfig
   ↓
-make Image → magiskboot repack → KernelPatch 预修补
+make Image → magiskboot repack → 预修补（APatch 或 SukiSU 内置驱动）
   ↓
 GitHub Release
 ```
+
+仓库有两个工作流，走同一条 boot.img 驱动流程，只在最后「root 方案」不同：
+
+| 工作流 | 文件 | root 方案 |
+|---|---|---|
+| Build boot-driven kernel (APatch) | `.github/workflows/build.yml` | KernelPatch 预修补 + APatch 管理器 |
+| Build boot-driven kernel (SukiSU Nova + SUSFS full) | `.github/workflows/build-sukisu-full.yml` | 内置 KernelSU 驱动（SukiSU-Nova）+ SUSFS v2.4.0 + KPM |
 
 ## 源码布局：内核树 + vendor 叠加
 
@@ -61,6 +68,16 @@ Actions → Build boot-driven kernel (APatch) → Run workflow
 boot_url: https://.../colorOS403boot.img
 profile:  hummer-coloros15
 variant:  full
+```
+
+SukiSU + SUSFS + KPM 全开变体（默认 root 管理器为 SukiSU-Nova）：
+
+```text
+Actions → Build boot-driven kernel (SukiSU Nova + SUSFS full) → Run workflow
+boot_url:   https://.../colorOS403boot.img
+profile:    hummer-coloros15
+variant:    sukisu-susfs-full
+sukisu_ref: builtin-new   # 内置驱动分支（带 CONFIG_KSU_SUSFS / INLINE_HOOK）
 ```
 
 `workflow_dispatch` 不支持直接上传文件，所以“上传”实际上是：
@@ -116,6 +133,19 @@ gh release upload boot-source ./colorOS403boot.img --repo <owner>/<repo>
 
 这意味着 PoC 构建可能不是“全开”，但能先保证编出一个可开机的内核，再逐个修补丁。
 
+## SUSFS 与 KPM（SukiSU 变体）
+
+SukiSU 变体额外叠加了：
+
+- **SUSFS v2.4.0**：来自 `simonpunk/susfs4ksu` 的 `gki-android15-6.6` 分支（commit `30b9dc77`）。上游补丁基于 6.6.143，与本仓库的 6.6.30 树有差异，`scripts/adapt_susfs_patch.py` 会在应用前做适配：
+  - 去掉 6.6.30 不存在的 `<trace/hooks/fs.h>`、`<linux/dma-buf.h>`、`<linux/zswap.h>` 三个 include 上下文；
+  - 重写 `fs/proc/task_mmu.c` `show_smaps_rollup()` 的 "Case 4" hunk（6.6.30 无花括号形式）；
+  - 删除 `show_map_vma()` 里 6.6.30 没有的 `__fold_filemap_fixup_entry()`（16K folding 是 6.6.143+ 才有的 helper，6.6.30 用 `__VM_NO_COMPAT` 跳过 + `VMA_PAD_START` 填充）；
+  - 保留 `handle_selinux_setprocattr` 的 EINVAL 兜底，避免 isolated_app/WebView 的 setcon 被 SUSFS 拦截导致白屏。
+- **KPM**：`CONFIG_KPM=y`（SukiSU 内核补丁模块机制，会强制 `KALLSYMS_ALL`）。
+
+SUSFS 在「全开」变体里不再走「尽力而为」回退——补丁适配失败会直接失败，而不是静默降级为无 SUSFS。
+
 ## 关于模块 ABI
 
 stock ColorOS 配置：
@@ -140,18 +170,20 @@ CONFIG_UNUSED_KSYMS_WHITELIST="abi_symbollist.raw"
 - 只处理 `boot.img`，不处理 `vendor_boot.img` / `init_boot.img`
 - 只编译 `Image`，不编译 vendor 模块；刷入后 vendor_dlkm 仍是原厂
 - 不做 SuperKey 预置，APatch 走管理器签名验证模式
-- 不启用 SUSFS（APatch 不需要）
+- APatch 变体不启用 SUSFS；SUSFS 与 KPM 只在 SukiSU 变体（`build-sukisu-full.yml`）中启用
 
 ## 目录
 
 ```text
-.github/workflows/build.yml      主工作流
-profiles/                        设备/ROM 档案
-config/                          内核配置片段
-scripts/inspect_boot.py          boot header + IKCONFIG 解析
-scripts/resolve_source.py        源码仓库/commit 解析
-scripts/prepare_config.py        stock config + fragment 合并
-scripts/apply_*.py               功能补丁
-scripts/try_patch.sh             补丁应用/回滚
-modules/                         辅助模块 zip
+.github/workflows/build.yml            APatch 主工作流
+.github/workflows/build-sukisu-full.yml SukiSU Nova + SUSFS + KPM 全开工作流
+profiles/                              设备/ROM 档案
+config/                                内核配置片段
+scripts/inspect_boot.py                boot header + IKCONFIG 解析
+scripts/resolve_source.py              源码仓库/commit 解析
+scripts/prepare_config.py              stock config + fragment 合并
+scripts/adapt_susfs_patch.py           SUSFS 补丁适配 6.6.30
+scripts/apply_*.py                     功能补丁
+scripts/try_patch.sh                   补丁应用/回滚
+modules/                               辅助模块 zip
 ```
