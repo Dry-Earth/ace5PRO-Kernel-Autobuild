@@ -4,7 +4,7 @@ name: Collect official boot images (PKR110)
 # 供矩阵化构建（403/408/505/861）作为 boot_url 资产使用。
 #
 # 861：EDL 整包（IMAGES/boot.img 已解好），unzip 只抽 boot.img。
-# 505：OTA 全量包（内含 payload.bin），用 payload-dumper-go 抽 boot 分区。
+# 505/408：OTA 全量包（内含 payload.bin），用 payload-dumper-go 抽 boot 分区。
 
 on:
   workflow_dispatch:
@@ -19,48 +19,55 @@ permissions:
 
 jobs:
   collect:
-    if: contains(inputs.versions, matrix.version)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - version: "408"
-            out: "colorOS408boot.img"
-            kind: ota
-            url: "https://gauss-componentotacostmanual-cn.allawnfs.com/remove-71bbb3c1a1877c9071e7c06e1397bca1/component-ota/24/12/24/ce67471dc92449289a39f18f6579d8d9.zip"
-          - version: "505"
-            out: "colorOS505boot.img"
-            kind: ota
-            url: "https://gauss-componentotacostmanual-cn.allawnfs.com/remove-194dcf9b1a809c5ab23bc72d9bca778c/component-ota/25/03/07/36918c5d99404ddb83e52cf9d3bd6a8e.zip"
-          - version: "861"
-            out: "colorOS861boot.img"
-            kind: edl
-            url: "https://gauss-componentotamanual.allawnofs.com/dfs/25/08/20/00d5635bbb3b47ecb8f0ba2998accea7.zip"
-
+        version: ${{ fromJson(format('["{0}"]', join(split(inputs.versions, ','), '","'))) }}
     steps:
+      - name: Resolve version
+        run: |
+          case "${{ matrix.version }}" in
+            408)
+              echo "BOOT_URL=https://gauss-componentotacostmanual-cn.allawnfs.com/remove-71bbb3c1a1877c9071e7c06e1397bca1/component-ota/24/12/24/ce67471dc92449289a39f18f6579d8d9.zip" >> "$GITHUB_ENV"
+              echo "BOOT_KIND=ota" >> "$GITHUB_ENV"
+              echo "BOOT_OUT=colorOS408boot.img" >> "$GITHUB_ENV"
+              ;;
+            505)
+              echo "BOOT_URL=https://gauss-componentotacostmanual-cn.allawnfs.com/remove-194dcf9b1a809c5ab23bc72d9bca778c/component-ota/25/03/07/36918c5d99404ddb83e52cf9d3bd6a8e.zip" >> "$GITHUB_ENV"
+              echo "BOOT_KIND=ota" >> "$GITHUB_ENV"
+              echo "BOOT_OUT=colorOS505boot.img" >> "$GITHUB_ENV"
+              ;;
+            861)
+              echo "BOOT_URL=https://gauss-componentotamanual.allawnofs.com/dfs/25/08/20/00d5635bbb3b47ecb8f0ba2998accea7.zip" >> "$GITHUB_ENV"
+              echo "BOOT_KIND=edl" >> "$GITHUB_ENV"
+              echo "BOOT_OUT=colorOS861boot.img" >> "$GITHUB_ENV"
+              ;;
+            *) echo "::error::unknown version: ${{ matrix.version }}"; exit 1;;
+          esac
+
       - name: Disk before
         run: df -h /
 
       - name: Download official package
         run: |
           curl -L -C - --retry 8 --retry-delay 10 --retry-all-errors \
-            --connect-timeout 30 -o pkg.zip "${{ matrix.url }}"
+            --connect-timeout 30 -o pkg.zip "$BOOT_URL"
           ls -la pkg.zip
 
       - name: Extract boot.img from EDL package
-        if: matrix.kind == 'edl'
+        if: env.BOOT_KIND == 'edl'
         run: |
           echo "=== archive entries matching boot ==="
           unzip -Z1 pkg.zip | grep -iE '(^|/)boot\.img$' || true
           boot_path="$(unzip -Z1 pkg.zip | grep -iE '(^|/)boot\.img$' | head -1)"
           echo "boot_path=${boot_path}"
           [ -n "${boot_path}" ] || { echo "::error::boot.img not found in archive"; exit 1; }
-          unzip -p pkg.zip "${boot_path}" > "${{ matrix.out }}"
-          ls -la "${{ matrix.out }}"
+          unzip -p pkg.zip "${boot_path}" > "$BOOT_OUT"
+          ls -la "$BOOT_OUT"
 
       - name: Extract boot.img from OTA package
-        if: matrix.kind == 'ota'
+        if: env.BOOT_KIND == 'ota'
         run: |
           curl -L --retry 3 --retry-delay 5 -o pdg.tar.gz \
             https://github.com/ssut/payload-dumper-go/releases/download/2.1.0/payload-dumper-go_2.1.0_linux_amd64.tar.gz
@@ -69,14 +76,14 @@ jobs:
           ./payload-dumper-go -l pkg.zip || true
           ./payload-dumper-go -p boot -o out pkg.zip
           ls -la out/
-          cp out/boot.img "${{ matrix.out }}"
-          ls -la "${{ matrix.out }}"
+          cp out/boot.img "$BOOT_OUT"
+          ls -la "$BOOT_OUT"
 
       - name: Verify and checksum
         run: |
           echo "=== magic (expect ANDROID!) ==="
-          head -c 8 "${{ matrix.out }}" | xxd | head -1
-          sha256sum "${{ matrix.out }}" | tee "${{ matrix.out }}.sha256"
+          head -c 8 "$BOOT_OUT" | xxd | head -1
+          sha256sum "$BOOT_OUT" | tee "$BOOT_OUT.sha256"
 
       - name: Disk after
         run: df -h /
@@ -85,7 +92,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          for f in "${{ matrix.out }}" "${{ matrix.out }}.sha256"; do
+          for f in "$BOOT_OUT" "$BOOT_OUT.sha256"; do
             name="$(basename "$f")"
             old_id=$(curl -sS -H "Authorization: Bearer ${GITHUB_TOKEN}" \
               "https://api.github.com/repos/Dry-Earth/ace5PRO-Kernel-Autobuild/releases/471801594/assets" \
