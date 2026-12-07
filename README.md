@@ -162,6 +162,11 @@ CONFIG_UNUSED_KSYMS_WHITELIST="abi_symbollist.raw"
 - 保留 `CONFIG_MODVERSIONS=y`，模块 CRC 仍按源码校验
 - 强制 `CONFIG_LOCALVERSION` 与 stock release 完全一致，并关闭 `LOCALVERSION_AUTO`，避免 vermagic 不匹配
 
+构建时会跑 `scripts/verify_abi_config.py` 做双守卫：
+
+1. ABI 硬守卫：页大小 / 页表级别 / 物理·虚拟地址位宽必须与 stock 一致（改了必崩）。
+2. config 白名单对照：除白名单（KSU/SUSFS/KPM/NoMount/NTsync/nftables/usb-serial/SYSVIPC/NTFS/BBR 等功能组 + 关闭 debug 的级联）外，任何相对 stock.config 的差异都判失败，捕获非预期漂移。
+
 仍然存在风险：如果公开源码与厂商内部 commit 有结构体/符号差异，个别 vendor 模块可能 CRC 不匹配。只能通过真机验证。
 
 ## 已知限制
@@ -183,7 +188,7 @@ scripts/inspect_boot.py                boot header + IKCONFIG 解析
 scripts/resolve_source.py              源码仓库/commit 解析
 scripts/prepare_config.py              stock config + fragment 合并
 scripts/adapt_susfs_patch.py           SUSFS 补丁适配 6.6.30
-scripts/verify_abi_config.py           ABI 硬守卫（页大小/页表级别/地址位宽）
+scripts/verify_abi_config.py           config 双守卫（ABI 硬约束 + 白名单漂移对照）
 scripts/apply_*.py                     功能补丁
 scripts/try_patch.sh                   补丁应用/回滚
 modules/                               辅助模块 zip
