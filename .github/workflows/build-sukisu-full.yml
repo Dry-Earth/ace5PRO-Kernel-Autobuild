@@ -107,7 +107,7 @@ env:
   SUKISU_REPO: SukiSU-Nova/SukiSU-Nova
   SUKISU_API: https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova
   SUSFS_REPO: https://gitlab.com/simonpunk/susfs4ksu.git
-  SUSFS_COMMIT: b41077f9aac029bc1f80df1257496a81ae3e572f
+  SUSFS_COMMIT: 30b9dc7729381679e973bfd9b816e078532d6538
   MAGISK_APK_URL: https://github.com/topjohnwu/Magisk/releases/download/v31.1/Magisk-v31.1.apk
   MAGISK_SHA256: 89cefac0a318afa39fb3880c45c87b036c05bc1ebf02a7a715b7f8d7c26ac6e7
   DROIDSPACES_COMMIT: 77e63323c937ae69e260aa8432d6f664997312c1
@@ -415,8 +415,10 @@ jobs:
           cp ws/susfs/kernel_patches/include/linux/susfs.h \
              ws/susfs/kernel_patches/include/linux/susfs_def.h \
              ws/kernel_platform/kernel/include/linux/
-          bash scripts/try_patch.sh ws/kernel_platform/kernel \
-            "${GITHUB_WORKSPACE}/ws/susfs/kernel_patches/50_add_susfs_in_gki-android15-6.6.patch" susfs
+          python3 scripts/adapt_susfs_patch.py \
+            ws/susfs/kernel_patches/50_add_susfs_in_gki-android15-6.6.patch \
+            /tmp/susfs-630.patch
+          bash scripts/try_patch.sh ws/kernel_platform/kernel /tmp/susfs-630.patch susfs
 
           # SUSFS setprocattr 修复：普通 app/WebView 的 setcon 不能被 SUSFS 拦截，
           # 否则 isolated_app 渲染器 (uid 9900x) 得到 -EINVAL，模块 WebUI 白屏。
@@ -791,6 +793,7 @@ jobs:
             echo "sukisu_manager_apk_url: ${SUKISU_APK_URL}"
             echo "sukisu_manager_apk_sha256: ${SUKISU_APK_SHA}"
             echo "kernelsu_enabled: true"
+            echo "kpm_enabled: true"
             echo "susfs_enabled: $([ "${ENABLE_SUSFS}" = "true" ] && [ "${FEAT_SUSFS}" = "success" ] && echo true || echo false)"
             echo "susfs_commit: ${SUSFS_COMMIT}"
             echo "apatch_enabled: false"
